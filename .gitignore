@@ -19,3 +19,6 @@ __pycache__/
 /assets/
 /generated/
 /output/
+
+# The picture for the start is made from the art of the game: each one adds their own
+/reforged/splash.jpg

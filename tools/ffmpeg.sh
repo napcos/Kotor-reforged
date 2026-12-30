@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the part of FFmpeg that reads Bink movies: tools/ffmpeg.sh linux | windows
+# Builds the part of FFmpeg that reads Bink movies and JPEG pictures: tools/ffmpeg.sh linux | windows
 # The result goes to build/ffmpeg-linux or build/ffmpeg-windows, where cmake looks for it.
 set -e
 version=n7.1.1
@@ -23,5 +23,5 @@ cd "$work"
 # shellcheck disable=SC2086
 ./configure --prefix="$build/ffmpeg-$1" $cross --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-debug \
     --disable-network --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample --disable-postproc --enable-pic \
-    --enable-protocol=file --enable-demuxer=bink --enable-decoder=bink,binkaudio_dct,binkaudio_rdft
+    --enable-protocol=file --enable-demuxer=bink,image_jpeg_pipe --enable-parser=mjpeg --enable-decoder=bink,binkaudio_dct,binkaudio_rdft,mjpeg
 make -j"$(nproc)" install

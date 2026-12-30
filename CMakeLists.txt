@@ -37,6 +37,7 @@ else()
     message(WARNING "No glslang in ${KOTOR_GLSLANG}: no Vulkan. Run tools/glslang.sh first.")
     target_compile_definitions(kotor-reforged PRIVATE KOTOR_NO_VULKAN)
 endif()
+add_custom_command(TARGET kotor-reforged POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/reforged $<TARGET_FILE_DIR:kotor-reforged>/reforged)
 if(WIN32)
     target_link_libraries(kotor-reforged PRIVATE ole32)
     target_link_options(kotor-reforged PRIVATE -mwindows -static-libgcc -static-libstdc++ -static -s

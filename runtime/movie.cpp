@@ -12,6 +12,7 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/pixdesc.h>
 }
 
 namespace {
@@ -103,14 +104,50 @@ void convert(const AVFrame *f, u8 *out, u32 pitch, int rows) {
     const bool full = f->color_range == AVCOL_RANGE_JPEG;
     const float black = full ? 0 : 16, y_scale = full ? 1 : 255 / 219.f, c_scale = full ? 1 : 255 / 224.f;
     const int width = std::min(f->width, int(pitch / 4));
+    int sx = 1, sy = 1;             // how much smaller the planes of the colours are
+    av_pix_fmt_get_chroma_sub_sample(AVPixelFormat(f->format), &sx, &sy);
     for (int y = 0; y < std::min(f->height, rows); y++) {
-        const u8 *py = f->data[0] + y * f->linesize[0], *pu = f->data[1] + y / 2 * f->linesize[1], *pv = f->data[2] + y / 2 * f->linesize[2];
+        const u8 *py = f->data[0] + y * f->linesize[0], *pu = f->data[1] + (y >> sy) * f->linesize[1], *pv = f->data[2] + (y >> sy) * f->linesize[2];
         u8 *p = out + size_t(y) * pitch;
         for (int x = 0; x < width; x++, p += 4) {
-            float l = (py[x] - black) * y_scale, u = (pu[x / 2] - 128) * c_scale, v = (pv[x / 2] - 128) * c_scale;
+            float l = (py[x] - black) * y_scale, u = (pu[x >> sx] - 128) * c_scale, v = (pv[x >> sx] - 128) * c_scale;
             p[0] = clip(l + 1.772f * u); p[1] = clip(l - 0.344136f * u - 0.714136f * v); p[2] = clip(l + 1.402f * v); p[3] = 255;
         }
     }
+}
+
+// The movie "legal" is a still picture of 640x480: our own (reforged/splash.jpg) is shown in its place, for as long.
+struct Surface { void operator()(SDL_Surface *s) const { SDL_FreeSurface(s); } };
+using Picture = std::unique_ptr<SDL_Surface, Surface>;
+Picture splash, splash_shown;
+u32 splash_movie = 0;
+void splash_open(u32 h, std::string name) {
+    for (char &c : name) c = char(tolower(u8(c)));
+    if (name.size() < 9 || name.substr(name.size() - 9) != "legal.bik") return;
+    Movie m;
+    const std::string path = our_path("splash.jpg");
+    if (path.empty() || !m.open(path.c_str()) || !m.next() || !m.image->data[2] || m.image->width > 8192 || m.image->height > 8192) { note("no picture for the start"); return; }
+    splash.reset(SDL_CreateRGBSurfaceWithFormat(0, m.image->width, m.image->height, 32, SDL_PIXELFORMAT_XRGB8888));
+    if (!splash) return;
+    convert(m.image, static_cast<u8 *>(splash->pixels), u32(splash->pitch), splash->h);
+    splash_movie = h;
+}
+void splash_close() { splash.reset(); splash_shown.reset(); splash_movie = 0; }
+bool splash_draw(SDL_Surface *to) {
+    if (!splash) return false;
+    const double scale = std::min(double(to->w) / splash->w, double(to->h) / splash->h);
+    const int w = std::max(1, int(splash->w * scale + 0.5)), h = std::max(1, int(splash->h * scale + 0.5));
+    if (!splash_shown || splash_shown->w != w || splash_shown->h != h) {
+        splash_shown.reset(SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_XRGB8888));
+        if (!splash_shown || SDL_SoftStretchLinear(splash.get(), nullptr, splash_shown.get(), nullptr)) return false;
+    }
+    const Bink &b = *at<Bink>(splash_movie);
+    const int light = std::clamp(int(std::min(b.frame, b.frames - b.frame)) * 17, 0, 255);      // from black and to black in half a second, as the movie
+    SDL_SetSurfaceColorMod(splash_shown.get(), u8(light), u8(light), u8(light));
+    SDL_Rect place{(to->w - w) / 2, (to->h - h) / 2, w, h};
+    SDL_FillRect(to, nullptr, SDL_MapRGB(to->format, 0, 0, 0));
+    SDL_BlitSurface(splash_shown.get(), nullptr, to, &place);
+    return true;
 }
 }
 
@@ -126,9 +163,10 @@ static u32 bink_open(const char *name, u32) {
     b.rate = u32(1000 / m->seconds + 0.5); b.rate_divisor = 1000;
     note("movie %s: %ux%u, %u frames, %.2f per second, %s", name, b.width, b.height, b.frames, 1 / m->seconds, m->audio ? m->audio->codec->name : "no sound");
     movies[h] = std::move(m);
+    splash_open(h, name);
     return h;
 }
-static void bink_close(u32 h) { if (movies.erase(h)) guest_free(h); }
+static void bink_close(u32 h) { if (h == splash_movie) splash_close(); if (movies.erase(h)) guest_free(h); }
 static Movie *movie(u32 h) { auto i = movies.find(h); return i == movies.end() ? nullptr : i->second.get(); }
 static u32 bink_pause(u32 h, u32 on) { if (Movie *m = movie(h)) m->pause(on != 0); return on; }
 static u32 bink_do_frame(u32 h) {
@@ -170,6 +208,7 @@ static void bink_buffer_blit(u32 h, u32, u32) {         // as large as fits, in 
     SDL_Window *window = sdl_window_of(i->second);
     SDL_Surface *to = window ? SDL_GetWindowSurface(window) : nullptr;
     if (!to) { note("cannot show the movie: %s", SDL_GetError()); return; }
+    if (splash_draw(to)) { SDL_UpdateWindowSurface(window); return; }
     const double scale = std::min(double(to->w) / b.width, double(to->h) / b.height);
     const int w = std::max(1, int(b.width * scale + 0.5)), high = std::max(1, int(b.height * scale + 0.5));
     static std::unique_ptr<SDL_Surface, void (*)(SDL_Surface *)> scaled(nullptr, SDL_FreeSurface);

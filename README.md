@@ -1,3 +1,5 @@
+<p align="center"><img src="logo.png" alt="Star Wars: Knights of the Old Republic - Reforged" width="800"></p>
+
 # Kotor-reforged
 
 A static recompilation of Star Wars: Knights of the Old Republic (PC, 2003) into a native 64-bit program for Linux and Windows, with improvements.
@@ -11,6 +13,7 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 - A Vulkan renderer written for this project, in place of the old OpenGL drivers.
 - The advanced graphics options of the game: antialiasing 2x and 4x, frame buffer effects, soft shadows.
 - A smaller interface during play, with a size of your choice, and sharp text at high resolutions.
+- A new logo in the main menu and, if you add one, a sharp wide picture at the start.
 - Native Linux and 64-bit Windows programs that share the same converted code.
 - Our own mixer in place of the Miles library, and FFmpeg in place of the Bink one.
 
@@ -31,7 +34,7 @@ Put these next to each other in a folder of your choice, not necessarily the one
 
 | Linux | Windows, Wine, Proton |
 | --- | --- |
-| `kotor-reforged`, `kotor.img` | `kotor-reforged.exe`, `kotor.img`, `SDL2.dll` |
+| `kotor-reforged`, `kotor.img`, `reforged` | `kotor-reforged.exe`, `kotor.img`, `SDL2.dll`, `reforged` |
 
 Start the program. It looks for the game in its own folder, then where GOG and Steam install it, and asks for the folder if it finds nothing. The folder can also be given as an argument, or written in a file `kotor-reforged.txt` next to the program.
 A graphics card with Vulkan 1.1 and BC texture compression is needed.
@@ -46,6 +49,15 @@ A graphics card with Vulkan 1.1 and BC texture compression is needed.
 | `Interface=75` | Size of text and icons during play, from 25 to 100. 100 is as large as in the original game at 800x600 |
 
 With `FullScreen=0` in `swkotor.ini` the game runs in a window.
+
+### The `reforged` folder
+
+The game finds these files as if they were in its `override` folder, which is left alone. A file with the same name in the real `override` wins.
+
+| File | Use |
+| --- | --- |
+| `logo_sw_02.tpc` | the logo of the main menu. Without it the original one is shown |
+| `splash.jpg` | shown at the start in place of the legal notice (`movies/legal.bik`), at any size. Not in this repository, because it is made from the art of the game: add your own, or the original one is shown |
 
 ## Building
 
@@ -138,6 +150,7 @@ cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
 | `tools` | analysis, conversion and checks |
 | `hints` | addresses and corrections for the analysis |
 | `runtime` | the program that loads and runs `kotor.img` |
+| `reforged` | files added to those of the game, copied next to the program |
 | `runtime/x64` | macros used by the converted code |
 | `third_party/srw` | SRW, with the fixes listed in its README |
 
@@ -154,6 +167,10 @@ cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
 | `KOTOR_OPENGL=1` | draws with the OpenGL of the system, for comparisons (`zink`: the one of Mesa on Vulkan) |
 
 Without `KOTOR_LOG`, the log goes to `kotor-reforged.log` next to the program.
+
+## License
+
+[GNU General Public License, version 3](LICENSE), for the code of this project. Third-party code keeps its own licenses, all compatible with it. The game, its names, logos and art belong to their owners and are not covered by this license; the same goes for the logo above, which contains the Star Wars name.
 
 ## Credits
 

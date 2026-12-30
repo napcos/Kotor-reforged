@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
     memory_start();
     u32 entry;
     image_load(image.c_str(), entry);
-    files_start(folder.c_str());
+    files_start(folder.c_str(), base + "reforged");
     thread_start(0x800000);
     faults_start();
     note("starting at %s", where(entry).c_str());
