@@ -6,6 +6,9 @@
 #include <filesystem>
 #ifdef _WIN32
 #include <windows.h>
+#ifndef RRF_SUBKEY_WOW6432KEY          // some versions of mingw leave it out
+#define RRF_SUBKEY_WOW6432KEY 0x00020000
+#endif
 #include <shlobj.h>
 
 static std::string registry(HKEY root, const char *key, const char *name) {
