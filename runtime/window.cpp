@@ -2,6 +2,7 @@
 #include "display.hpp"
 #include "window.hpp"
 #include <SDL.h>
+#include <cmath>
 #include <algorithm>
 #include <deque>
 #include <map>
@@ -112,8 +113,9 @@ static void mouse_at(i32 x, i32 y) {      // from the window to the picture of t
     int width, height;
     SDL_GetWindowSize(w->sdl, &width, &height);
     Fit f = fit(w->sdl, width, height);
-    mouse_x = std::clamp((x - f.x) * f.game_width / std::max(f.width, 1), 0, f.game_width - 1);
-    mouse_y = std::clamp((y - f.y) * f.game_height / std::max(f.height, 1), 0, f.game_height - 1);
+    const float zoom = menu_zoom;
+    auto place = [&](i32 v, int size, int game) { return std::clamp(int(std::floor(((v + 0.5f) * game / std::max(size, 1) - game / 2.0f) / zoom + game / 2.0f)), 0, game - 1); };
+    mouse_x = place(x - f.x, f.width, f.game_width); mouse_y = place(y - f.y, f.height, f.game_height);
 }
 
 void input_poll() {
@@ -315,31 +317,36 @@ static u32 win_MessageBoxA(u32, const char *text, const char *title, u32 type) {
 // ---- Screen, cursor
 static u32 win_MonitorFromWindow(u32, u32) { return 0x20001; }
 static u32 win_GetMonitorInfoA(u32, u32 *i) { Rect r; win_GetWindowRect(0, &r); std::memcpy(i + 1, &r, 16); std::memcpy(i + 5, &r, 16); i[9] = 1; return 1; }
-static const std::vector<SDL_Point> &modes() {
-    static std::vector<SDL_Point> list;
-    if (list.empty()) {
-        if (!SDL_WasInit(SDL_INIT_VIDEO)) SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
-        list = {{640, 480}, {display().game_width, display().game_height}};
-        auto less = [](SDL_Point a, SDL_Point b) { return a.x != b.x ? a.x < b.x : a.y < b.y; };
-        std::sort(list.begin(), list.end(), less);
-        list.erase(std::unique(list.begin(), list.end(), [](SDL_Point a, SDL_Point b) { return a.x == b.x && a.y == b.y; }), list.end());
-    }
-    return list;
-}
+// One size for the movies, and then the sizes to choose from in the options: the same size for the game, see display.cpp
 static u32 win_EnumDisplaySettingsA(const char *, u32 index, u8 *m) {   // DEVMODEA: 156 bytes
-    SDL_Point p; auto &all = modes();
+    if (!SDL_WasInit(SDL_INIT_VIDEO)) SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
+    const auto &sizes = picture_sizes();
+    SDL_Point p{display().game_width, display().game_height};
+    u32 frequency = 60;
     if (index >= 0xfffffffe) { SDL_DisplayMode d{}; SDL_GetDesktopDisplayMode(0, &d); p = {mode_width ? mode_width : d.w, mode_height ? mode_height : d.h}; }
-    else if (index < all.size()) p = all[index];
-    else return 0;
-    u32 v[5] = {32, u32(p.x), u32(p.y), 0, 60}, fields = 0x5c0000;
+    else if (!index) p = {640, 480};
+    else if (index <= sizes.size()) {
+        frequency += index - 1;
+        // The options ask for a size and at once write it with the format "%d x %d @ %d Hz", at this address: show the real one
+        snprintf(at<char>(0x758308), 16, "%d x %d", sizes[index - 1].width, sizes[index - 1].height);
+    } else return 0;
+    u32 v[5] = {32, u32(p.x), u32(p.y), 0, frequency}, fields = 0x5c0000;
     std::memcpy(m + 40, &fields, 4); std::memcpy(m + 104, v, 20);
     return 1;
 }
 static u32 win_ChangeDisplaySettingsA(const u8 *m, u32) {
     if (!m) { mode_width = mode_height = 0; return 0; }
-    u32 v[3]; std::memcpy(v, m + 104, 12);
+    u32 v[5]; std::memcpy(v, m + 104, 20);
     mode_width = i32(v[1]); mode_height = i32(v[2]);
-    note("display mode %dx%d", mode_width, mode_height);
+    note("display mode %dx%d, %u", mode_width, mode_height, v[4]);
+    if (mode_width == display().game_width && mode_height == display().game_height && v[4] >= 60) {
+        picture_size_choose(v[4] - 60);
+        if (!display().full) if (SDL_Window *w = sdl_window()) {
+            const PictureSize &s = picture_sizes()[picture_size()];
+            VideoTurn turn;
+            SDL_SetWindowSize(w, s.width, s.height);
+        }
+    }
     return 0;
 }
 static u32 win_SystemParametersInfoA(u32 what, u32, u32 *p, u32) { if (what == 0x10 && p) *p = 0; return 1; }
@@ -356,7 +363,8 @@ static u32 win_SetCursorPos(i32 x, i32 y) {
         int width, height;
         SDL_GetWindowSize(w->sdl, &width, &height);
         Fit f = fit(w->sdl, width, height);
-        SDL_WarpMouseInWindow(w->sdl, f.x + int((mouse_x + 0.5) * f.width / f.game_width), f.y + int((mouse_y + 0.5) * f.height / f.game_height));
+        SDL_WarpMouseInWindow(w->sdl, f.x + int(((mouse_x + 0.5f - f.game_width / 2.0f) * menu_zoom + f.game_width / 2.0f) * f.width / f.game_width),
+            f.y + int(((mouse_y + 0.5f - f.game_height / 2.0f) * menu_zoom + f.game_height / 2.0f) * f.height / f.game_height));
     }
     return 1;
 }

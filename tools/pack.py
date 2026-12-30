@@ -7,16 +7,18 @@ text address and size, .rdata address and size, .data address and size, entry ad
 number of imports, number of functions; the three contents; the import names, each ended by
 a zero; and for each function its new and its original address, sorted.
 """
-import argparse, pathlib, struct, subprocess
+import argparse, os, pathlib, re, struct, subprocess
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("folder", type=pathlib.Path)
 folder = ap.parse_args().folder
 symbols = {}
-for line in subprocess.run(["nm", folder / "kotor.elf"], check=True, stdout=subprocess.PIPE, text=True).stdout.splitlines():
+for line in subprocess.run(["llvm-nm" if os.name == "nt" or "KOTOR_LLVM" in os.environ else "nm", folder / "kotor.elf"], check=True, stdout=subprocess.PIPE, text=True).stdout.splitlines():
     value, _, name = line.split(None, 2)
     symbols[name] = int(value, 16)
-imports = sorted((v, n) for n, v in symbols.items() if 0x20000000 <= v < 0x20010000)
+# llvm-nm takes the end of names like _BinkWait@4 for a version and drops it
+full = {n.split("@")[0]: n for n in re.findall(r"^extern (_\w+@\d+)$", (folder / "inc" / "extern.inc").read_text(), re.M)}
+imports = sorted((v, full.get(n, n)) for n, v in symbols.items() if 0x20000000 <= v < 0x20010000)
 assert [v for v, _ in imports] == [0x20000000 + 16 * i for i in range(len(imports))]
 functions = sorted((v, int(n[4:], 16)) for n, v in symbols.items() if n.startswith("loc_") and 0x10000000 <= v < 0x20000000
                    and all(c in "0123456789ABCDEF" for c in n[4:]))

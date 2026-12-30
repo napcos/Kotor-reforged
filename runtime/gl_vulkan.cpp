@@ -1,6 +1,7 @@
 // The renderer of this project: the OpenGL 1.x that the game uses, drawn with Vulkan. The state is kept here;
 // for each draw it becomes a pair of shaders (shaders.cpp), a pipeline and the data they read.
 #ifndef KOTOR_NO_VULKAN
+#include "display.hpp"
 #include "shaders.hpp"
 #include "vulkan.hpp"
 #include "window.hpp"
@@ -38,16 +39,19 @@ struct Texture {
     bool cube = false, make_levels = false, changed = false;
     u32 min = 0x2702, mag = 0x2601, wrap_s = 0x2901, wrap_t = 0x2901, wrap_r = 0x2901, anisotropy = 1;
     Image image; bool opaque = false;
-    VkSampler sampler = nullptr;
+    VkSampler sampler = nullptr, sampler_flat = nullptr;
+    u32 times = 1;      // how much larger the image is than what the game gave: only for letters
     ~Texture() { image_drop(image); }
 };
 static std::map<u32, std::shared_ptr<Texture>> textures;
 static std::shared_ptr<Texture> texture_zero[2];
 static u32 next_texture = 1;
 
-static VkSampler sampler(const Texture &t) {
+// flat: for a part of the interface that shows its texture once. Made larger, it would take colour from the opposite side
+static VkSampler sampler(const Texture &t, bool flat) {
     static std::map<std::vector<u32>, VkSampler> made;
-    VkSampler &s = made[{t.min, t.mag, t.wrap_s, t.wrap_t, t.wrap_r, t.anisotropy}];
+    const bool letters = t.times > 1;
+    VkSampler &s = made[{t.min, t.mag, t.wrap_s, t.wrap_t, t.wrap_r, t.anisotropy, flat, letters}];
     if (s) return s;
     auto wrap = [](u32 w) {
         return w == 0x8370 ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : w == 0x2901 ? VK_SAMPLER_ADDRESS_MODE_REPEAT : w == 0x812d ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -58,6 +62,8 @@ static VkSampler sampler(const Texture &t) {
     c.mipmapMode = t.min >= 0x2702 ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
     c.addressModeU = wrap(t.wrap_s); c.addressModeV = wrap(t.wrap_t); c.addressModeW = wrap(t.wrap_r);
     c.maxLod = t.min < 0x2700 ? 0.25f : VK_LOD_CLAMP_NONE;
+    if (flat) c.addressModeU = c.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if (letters) { c.magFilter = c.minFilter = VK_FILTER_LINEAR; c.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR; c.maxLod = VK_LOD_CLAMP_NONE; }
     c.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
     if (t.anisotropy > 1 && gpu.features.samplerAnisotropy && c.minFilter == VK_FILTER_LINEAR) { c.anisotropyEnable = VK_TRUE; c.maxAnisotropy = std::min(float(t.anisotropy), gpu.properties.limits.maxSamplerAnisotropy); }
     check(vkCreateSampler(gpu.device, &c, nullptr, &s), "vkCreateSampler");
@@ -68,15 +74,92 @@ static u32 face_of(u32 target) { return target >= 0x8515 && target < 0x851b ? ta
 static u32 block_bytes(VkFormat f) { return f == VK_FORMAT_BC1_RGB_UNORM_BLOCK || f == VK_FORMAT_BC1_RGBA_UNORM_BLOCK ? 8 : 16; }
 static u32 level_bytes(const Texture::Level &l) { return l.format == VK_FORMAT_R8G8B8A8_UNORM ? l.width * l.height * 4 : (l.width + 3) / 4 * ((l.height + 3) / 4) * block_bytes(l.format); }
 
+// ---- Letters. The game draws them pixel for pixel, with no filter: that is how they are known. When the picture is larger than
+// the game believes, their texture is made larger too, and then its edges are made sharp again.
+static std::vector<u8> pixels_of(const Texture::Level &l) {
+    if (l.format == VK_FORMAT_R8G8B8A8_UNORM) return l.data;
+    std::vector<u8> out(size_t(l.width) * l.height * 4);
+    const u32 bytes = block_bytes(l.format);
+    const u8 *b = l.data.data();
+    for (u32 y = 0; y < l.height; y += 4) for (u32 x = 0; x < l.width; x += 4, b += bytes) {
+        const u8 *c = b + bytes - 8;
+        const u32 one = c[0] | c[1] << 8, two = c[2] | c[3] << 8;
+        int color[4][3], alpha[8];
+        const u32 both[2] = {one, two};
+        for (int i = 0; i < 2; i++) { color[i][0] = int(both[i] >> 11) * 255 / 31; color[i][1] = int(both[i] >> 5 & 63) * 255 / 63; color[i][2] = int(both[i] & 31) * 255 / 31; }
+        for (int i = 0; i < 3; i++) { color[2][i] = (2 * color[0][i] + color[1][i]) / 3; color[3][i] = (color[0][i] + 2 * color[1][i]) / 3; }
+        alpha[0] = b[0]; alpha[1] = b[1];
+        for (int i = 2; i < 8; i++) alpha[i] = b[0] > b[1] ? ((8 - i) * b[0] + (i - 1) * b[1]) / 7 : i < 6 ? ((6 - i) * b[0] + (i - 1) * b[1]) / 5 : i == 6 ? 0 : 255;
+        u64 places = 0;
+        for (int i = 0; i < 6; i++) places |= u64(b[2 + i]) << 8 * i;
+        for (u32 i = 0; i < 16; i++) {
+            if (x + i % 4 >= l.width || y + i / 4 >= l.height) continue;
+            u8 *p = &out[((y + i / 4) * size_t(l.width) + x + i % 4) * 4];
+            const int *from = color[c[4 + i / 4] >> i % 4 * 2 & 3];
+            for (int n = 0; n < 3; n++) p[n] = u8(from[n]);
+            p[3] = l.format == VK_FORMAT_BC2_UNORM_BLOCK ? u8((b[i / 2] >> i % 2 * 4 & 15) * 17) : u8(alpha[places >> 3 * i & 7]);
+        }
+    }
+    return out;
+}
+static bool letters(const Texture &t) {
+    const Texture::Level &l = t.level[0][0];
+    return t.mag == 0x2600 && t.min == 0x2600 && !t.cube && l.width >= 128 && l.width <= 1024 && l.height <= 1024 && !l.opaque && !l.data.empty()
+        && (l.format == VK_FORMAT_R8G8B8A8_UNORM || l.format == VK_FORMAT_BC2_UNORM_BLOCK || l.format == VK_FORMAT_BC3_UNORM_BLOCK)
+        && picture_sizes()[picture_size()].height > display().game_height;
+}
+static Texture::Level enlarge(const Texture::Level &l, u32 times) {
+    const std::vector<u8> from = pixels_of(l);
+    const int w = int(l.width), h = int(l.height), k = int(times);
+    std::vector<float> weight(size_t(k) * 6);           // Lanczos, for each place between two pixels
+    std::vector<int> start(size_t(k), 0);
+    for (int i = 0; i < k; i++) {
+        const float at = (float(i) + 0.5f) / float(k) - 0.5f, low = std::floor(at);
+        float sum = 0;
+        start[i] = int(low) - 2;
+        for (int n = 0; n < 6; n++) {
+            const float d = (at - low - float(n - 2)) * 3.14159265f;
+            sum += weight[i * 6 + n] = std::abs(d) < 1e-4f ? 1 : std::abs(d) >= 9.42f ? 0 : 3 * std::sin(d) * std::sin(d / 3) / (d * d);
+        }
+        for (int n = 0; n < 6; n++) weight[i * 6 + n] /= sum;
+    }
+    // Colour counts only where there is a letter, or the edges would take the colour of nothing. It goes along in the same way
+    std::vector<float> in(size_t(w) * h * 4), across(size_t(w) * k * h * 4);
+    for (size_t i = 0; i < in.size(); i += 4) { const float a = float(from[i + 3]) / 255; for (int c = 0; c < 3; c++) in[i + c] = float(from[i + c]) * a; in[i + 3] = a; }
+    for (int y = 0; y < h; y++) for (int x = 0; x < w * k; x++) for (int n = 0; n < 6; n++) {
+        const float *p = &in[(size_t(y) * w + std::clamp(x / k + start[x % k] + n, 0, w - 1)) * 4], f = weight[x % k * 6 + n];
+        for (int c = 0; c < 4; c++) across[(size_t(y) * w * k + x) * 4 + c] += p[c] * f;
+    }
+    Texture::Level big;
+    big.width = l.width * times; big.height = l.height * times; big.format = VK_FORMAT_R8G8B8A8_UNORM; big.changed = true;
+    big.data.resize(size_t(big.width) * big.height * 4);
+    for (int y = 0; y < h * k; y++) for (int x = 0; x < w * k; x++) {
+        float sum[4] = {};
+        for (int n = 0; n < 6; n++) {
+            const float *p = &across[(size_t(std::clamp(y / k + start[y % k] + n, 0, h - 1)) * w * k + x) * 4], f = weight[y % k * 6 + n];
+            for (int c = 0; c < 4; c++) sum[c] += p[c] * f;
+        }
+        u8 *p = &big.data[(size_t(y) * w * k + x) * 4];
+        const float a = sum[3];
+        for (int c = 0; c < 3; c++) p[c] = a > 0.02f ? u8(std::clamp(sum[c] / a, 0.f, 255.f)) : 255;
+        p[3] = u8(std::clamp((a - 0.5f) * 2.2f + 0.5f, 0.f, 1.f) * 255 + 0.5f);
+    }
+    return big;
+}
+
 // Sends what changed to the card. False when the texture has nothing to show
 static bool prepare(Texture &t) {
-    const Texture::Level &base = t.level[0][0];
-    if (!base.width) return false;
+    if (!t.level[0][0].width) return false;
     const u32 faces = t.cube ? 6 : 1;
     if (!t.changed && t.image.image) return true;
+    Texture::Level big;
+    const u32 times = letters(t) ? 4 : 1;
+    if (times > 1) big = enlarge(t.level[0][0], times);
+    if (times != t.times) { t.times = times; t.sampler = t.sampler_flat = nullptr; }
+    const Texture::Level &base = times > 1 ? big : t.level[0][0];
     u32 full = 1, levels = 1;
     while ((std::max(base.width, base.height) >> full) > 0) full++;
-    const bool made = t.make_levels && base.format == VK_FORMAT_R8G8B8A8_UNORM;
+    const bool made = (t.make_levels || times > 1) && base.format == VK_FORMAT_R8G8B8A8_UNORM;
     if (made) levels = full;
     else while (levels < full && levels < 15) {
         bool there = true;
@@ -95,7 +178,7 @@ static bool prepare(Texture &t) {
     VkCommandBuffer c = commands();
     barrier(c, t.image, fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     for (u32 f = 0; f < faces; f++) for (u32 n = 0; n < (made ? 1 : levels); n++) {
-        Texture::Level &l = t.level[f][n];
+        Texture::Level &l = times > 1 ? big : t.level[f][n];
         if ((!l.changed && !fresh) || l.data.empty()) continue;
         Slice s = stream(u32(l.data.size()), 16);
         c = commands();
@@ -391,14 +474,19 @@ static u32 fragment_shader(Context &x, Texture **used) {
 }
 
 struct Input { VkFormat format = VK_FORMAT_UNDEFINED; u32 stride = 0; VkBuffer buffer = nullptr; VkDeviceSize offset = 0; };
-struct Shaders { u32 vertex, fragment; Texture *used[UNITS]; };
+struct Shaders { u32 vertex, fragment; Texture *used[UNITS]; bool flat = false; };
 static struct Bound {           // what the command buffer has, to say it only once
     u32 frame = ~0u; Context *context = nullptr;
     Slice uniforms, environment; VkDescriptorSet set; VkPipeline pipeline; bool offsets;
     Texture *used[UNITS]; VkImageView views[UNITS]; VkSampler samplers[UNITS];
-    i32 viewport[4]; u32 height; float line; u32 stencil[2][3];
+    float viewport[4]; u32 height; float line; u32 stencil[2][3];
     const Program *program;
 } bound;
+static void seen_at(const Target &t, const i32 *view, float *v) {       // where a part of the screen is seen: larger in a menu
+    const float x = float(t.game_width) / 2, y = float(t.game_height) / 2;
+    v[0] = (float(view[0]) - x) * t.zoom + x; v[1] = (float(view[1]) - y) * t.zoom + y;
+    v[2] = float(view[2]) * t.zoom; v[3] = float(view[3]) * t.zoom;
+}
 
 static bool ready(Context &x, Shaders &h) {     // before the vertices are put in memory
     if (!x.window) return false;
@@ -433,8 +521,9 @@ static void draw(Context &x, const Shaders &h, const Input *in, VkPrimitiveTopol
     VkImageView views[UNITS]; VkSampler samplers[UNITS];
     for (int i = 0; i < UNITS; i++) {
         Texture *t = h.used[i] ? h.used[i] : missing[0];
-        if (!t->sampler) t->sampler = sampler(*t);
-        views[i] = t->image.view; samplers[i] = t->sampler;
+        VkSampler &a = h.flat && !i ? t->sampler_flat : t->sampler;
+        if (!a) a = sampler(*t, h.flat && !i);
+        views[i] = t->image.view; samplers[i] = a;
     }
     changed_set |= std::memcmp(views, bound.views, sizeof views) || std::memcmp(samplers, bound.samplers, sizeof samplers);
     if (changed_set) {
@@ -473,10 +562,11 @@ static void draw(Context &x, const Shaders &h, const Input *in, VkPrimitiveTopol
     for (int i = 0; i < SLOTS; i++) if (in[i].buffer) { k.slot[i].format = u8(in[i].format); k.slot[i].stride = u16(in[i].stride); }
     VkPipeline p = pipeline(k);
     if (p != bound.pipeline) { vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p); bound.pipeline = p; }
-    if (bound.height != target->height || std::memcmp(bound.viewport, s.viewport, sizeof s.viewport)) {
-        const i32 *v = s.viewport;
-        const float x = float(v[0]) * target->scale_x, y = float(target->height) - float(v[1]) * target->scale_y;
-        const float w = float(std::max(v[2], 1)) * target->scale_x, high = float(std::max(v[3], 1)) * target->scale_y;
+    float v[4];
+    seen_at(*target, s.viewport, v);
+    if (bound.height != target->height || std::memcmp(bound.viewport, v, sizeof v)) {
+        const float x = v[0] * target->scale_x, y = float(target->height) - v[1] * target->scale_y;
+        const float w = std::max(v[2], 1.0f) * target->scale_x, high = std::max(v[3], 1.0f) * target->scale_y;
         VkViewport n{x, y, w, -high, 0, 1};
         vkCmdSetViewport(c, 0, 1, &n);
         const i32 x0 = std::clamp(i32(x + 0.5f), 0, i32(target->width)), x1 = std::clamp(i32(x + w + 0.5f), x0, i32(target->width));
@@ -570,6 +660,12 @@ static void draw_arrays(Context &x, u32 mode, u32 low_index, u32 high_index, con
         if (group_of[i] < 0) { in[i] = constant_input(x, i); continue; }
         in[i].buffer = slices[group_of[i]].buffer; in[i].offset = slices[group_of[i]].offset + array_address(x.array[i]) - groups[group_of[i]].from;
     }
+    const Array &place = x.array[8];
+    if (group_of[8] >= 0 && !x.s.on.depth && !x.s.on.vertex_program && !x.projection.back().m[11] && place.type == 0x1406 && place.size >= 2) {
+        h.flat = true;
+        const u32 step = place.stride ? place.stride : place.size * 4, first = array_address(place);
+        for (u32 i = low_index; h.flat && i <= high_index; i++) { const float *p = at<float>(first + i * step); h.flat = p[0] > -0.002f && p[0] < 1.002f && p[1] > -0.002f && p[1] < 1.002f; }
+    }
     static std::vector<u32> made;
     made.clear();
     VkPrimitiveTopology t = topology(mode, count, index, &made);
@@ -608,12 +704,16 @@ static void put_vertices(Context &x, u32 mode, const std::vector<Vertex> &v, con
 // and what is near its sides goes on, turned as in a mirror, to the sides of the screen.
 static bool widen(const Context &x, const std::vector<Vertex> &v, const Texture *t, std::vector<Vertex> &out) {
     if (v.size() != 4 || !t || t->level[0][0].data.empty() || !x.window) return false;
-    const Target &s = *target_of(x.window);
+    Target &s = *target_of(x.window);
     const float middle = float(s.game_height) * 4 / 3 / float(s.game_width);     // how much of the width 4:3 takes
-    if (middle > 0.98f) return false;
-    const i32 *w = x.s.viewport;            // the whole screen, or a panel as high as the screen in its middle: the main menu
-    if (w[1] || w[3] != i32(s.game_height)) return false;
-    if (w[0] || w[2] != i32(s.game_width)) if (std::abs(w[2] * 3 - w[3] * 4) > 6 || std::abs(w[0] * 2 + w[2] - i32(s.game_width)) > 2) return false;
+    const i32 *view = x.s.viewport;         // the whole screen, or a panel as high as the screen in its middle: the main menu
+    const bool whole = !view[0] && !view[1] && view[2] == i32(s.game_width) && view[3] == i32(s.game_height);
+    if (!whole) {
+        float w[4];
+        seen_at(s, view, w);
+        if (std::abs(w[1]) > 2 || std::abs(w[3] - float(s.game_height)) > 4) return false;
+        if (std::abs(w[2] * 3 - w[3] * 4) > 12 || std::abs(w[0] * 2 + w[2] - float(s.game_width)) > 4) return false;
+    }
     const Matrix m = x.projection.back() * x.modelview.back();
     if (m.m[3] || m.m[7] || m.m[11]) return false;                               // seen in perspective
     int left = 0;
@@ -623,6 +723,12 @@ static bool widen(const Context &x, const std::vector<Vertex> &v, const Texture 
         left += a < 0;
     }
     if (left != 2) return false;
+    const Image &image = t->image;
+    if (whole && s.zoom == 1 && s.game_height > 600 && int(s.game_width) == display().game_width && image.width >= 512) {
+        s.zoom = std::min(float(s.game_height) / 600, float(s.game_width) / 800);
+        static int told; if (told++ < 2) note("a menu: picture %ux%u", image.width, image.height);
+    }
+    if (middle > 0.98f) return false;
     float low_x = v[0].v[0][0], high_x = low_x;
     for (const Vertex &p : v) { low_x = std::min(low_x, p.v[0][0]); high_x = std::max(high_x, p.v[0][0]); }
     const float side = (1 - middle) / 2, shown = std::min(side / middle, 0.09f);      // no more, or parts of the picture are seen twice
@@ -639,11 +745,14 @@ static void draw_vertices(Context &x, u32 mode, const std::vector<Vertex> &given
     if (given.empty() || !ready(x, h)) return;
     std::vector<Vertex> wide;
     if (mode == GL_QUADS && !x.s.on.vertex_program && widen(x, given, h.used[0], wide)) {
+        // on the whole screen, whatever the part it was meant for
         i32 old[4];
+        Target &t = *target_of(x.window);
+        const float zoom = t.zoom;
         std::memcpy(old, x.s.viewport, sizeof old);
-        x.s.viewport[0] = 0; x.s.viewport[2] = i32(target_of(x.window)->game_width);
+        x.s.viewport[0] = x.s.viewport[1] = 0; x.s.viewport[2] = i32(t.game_width); x.s.viewport[3] = i32(t.game_height); t.zoom = 1;
         put_vertices(x, mode, wide, h);
-        std::memcpy(x.s.viewport, old, sizeof old);
+        std::memcpy(x.s.viewport, old, sizeof old); t.zoom = zoom;
     } else put_vertices(x, mode, given, h);
 }
 
@@ -654,7 +763,13 @@ static Context &cx() {
     if (!none) { note("OpenGL without a context"); none = new Context; }
     return *none;
 }
-static void swap(SDL_Window *w) { TURN; present(*target_of(w), swap_interval); }
+static void swap(SDL_Window *w) {
+    TURN;
+    Target &t = *target_of(w);
+    if (int(t.game_width) == display().game_width && int(t.game_height) == display().game_height) menu_zoom = t.zoom;
+    t.zoom = 1;
+    present(t, swap_interval);
+}
 static void closing(SDL_Window *w) {
     TURN;
     if (!gpu.device) return;
@@ -1012,7 +1127,7 @@ static void win_glTexParameteri(u32 target, u32 what, i32 v) {
     Texture &t = *bound_texture(target);
     u32 *p = what == GL_TEXTURE_MIN_FILTER ? &t.min : what == GL_TEXTURE_MAG_FILTER ? &t.mag : what == GL_TEXTURE_WRAP_S ? &t.wrap_s : what == GL_TEXTURE_WRAP_T ? &t.wrap_t
            : what == GL_TEXTURE_WRAP_R ? &t.wrap_r : what == GL_TEXTURE_MAX_ANISOTROPY_EXT ? &t.anisotropy : nullptr;
-    if (p) { if (*p != u32(v)) { *p = u32(v); t.sampler = nullptr; } }
+    if (p) { if (*p != u32(v)) { *p = u32(v); t.sampler = t.sampler_flat = nullptr; if (what == GL_TEXTURE_MAG_FILTER) t.changed = true; } }
     else if (what == GL_GENERATE_MIPMAP) t.make_levels = v != 0;
 }
 static void win_glTexEnvi(u32 target, u32 what, i32 v) {

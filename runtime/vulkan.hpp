@@ -50,6 +50,7 @@ struct Target {                                 // what the game draws on, for e
     VkExtent2D extent; int interval = 1; bool old = true;
     u32 width = 0, height = 0;                  // real; the game counts in its own pixels, scale times larger
     float scale_x = 1, scale_y = 1; u32 game_width = 0, game_height = 0;
+    float zoom = 1;                             // of what is drawn, about the middle: more than 1 in a menu (menu_zoom)
     Image color, depth; VkFramebuffer buffer;
 };
 Target *target_of(SDL_Window *w);               // made on first use, and made again when the window changes size

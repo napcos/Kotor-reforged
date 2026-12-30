@@ -6,25 +6,27 @@ must equal the original ones except where they hold the address of code.
 Every import gets an address of its own that compare.py turns into a stop.
 
 Usage: link_test.py swkotor.exe FOLDER
-Needs ld, nm and objcopy.
+Needs ld, nm and objcopy; on Windows, where those know only PE files, ld.lld, llvm-nm and llvm-objcopy.
 """
-import argparse, pathlib, struct, subprocess, sys
+import argparse, os, pathlib, struct, subprocess, sys
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("exe", type=pathlib.Path); ap.add_argument("folder", type=pathlib.Path)
 args = ap.parse_args()
+LLVM = os.name == "nt" or "KOTOR_LLVM" in os.environ
+LD, NM, OBJCOPY = ("ld.lld", "llvm-nm", "llvm-objcopy") if LLVM else ("ld", "nm", "objcopy")
 run = lambda *a: subprocess.run(a, cwd=args.folder, check=True, stdout=subprocess.PIPE, text=True).stdout
 raw = args.exe.read_bytes()
 
-missing = [line.split()[-1] for line in run("nm", "-u", "kotor.o").splitlines()]
+missing = sorted(line.split()[-1] for line in run(NM, "-u", "kotor.o").splitlines())
 (args.folder / "test.ld").write_text(
     "SECTIONS{\n .text 0x10000000 : {*(.text)}\n .rdata 0x73d5a4 : SUBALIGN(4) {*(.rdata)}\n .data 0x78d000 : {*(.data)}\n}\n"
     + "".join('"%s" = 0x%x;\n' % (n, 0x20000000 + 16 * i) for i, n in enumerate(missing)))
-run("ld", "-T", "test.ld", "-o", "kotor.elf", "kotor.o")
+run(LD, "-T", "test.ld", "-o", "kotor.elf", "kotor.o")
 
 bad = 0
 for name, start in (("text", 0), ("rdata", 0x33d5a4), ("data", 0x38d000)):
-    run("objcopy", "-O", "binary", "-j", "." + name, "kotor.elf", name + ".bin")
+    run(OBJCOPY, "-O", "binary", "-j", "." + name, "kotor.elf", name + ".bin")
     new = (args.folder / (name + ".bin")).read_bytes()
     if name == "text":
         print("text: %d bytes, %d outside symbols" % (len(new), len(missing)))

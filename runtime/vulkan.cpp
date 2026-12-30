@@ -1,5 +1,6 @@
 #ifndef KOTOR_NO_VULKAN
 #include "vulkan.hpp"
+#include "display.hpp"
 #include "window.hpp"
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -332,7 +333,11 @@ Target *target_of(SDL_Window *w) {
     int width, height;
     SDL_Vulkan_GetDrawableSize(w, &width, &height);
     const Fit f = fit(w, std::max(width, 1), std::max(height, 1));
-    const u32 x = u32(f.width), y = u32(f.height);
+    u32 x = u32(f.width), y = u32(f.height);
+    if (display().full && f.game_width == display().game_width && f.game_height == display().game_height) {     // not the movies
+        const PictureSize &s = picture_sizes()[picture_size()];
+        x = std::min(u32(s.width), gpu.properties.limits.maxImageDimension2D); y = std::min(u32(s.height), gpu.properties.limits.maxImageDimension2D);
+    }
     t.game_width = u32(f.game_width); t.game_height = u32(f.game_height); t.scale_x = float(x) / f.game_width; t.scale_y = float(y) / f.game_height;
     if (x == t.width && y == t.height) return &t;
     drop_pictures(t);
