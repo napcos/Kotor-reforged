@@ -1103,10 +1103,18 @@ static void win_glGetBufferParameterivARB(u32 t, u32 what, i32 *out) { TURN; *ou
 // ---- Textures
 static std::shared_ptr<Texture> &bound_texture(u32 target) { Context &x = cx(); TextureUnit &u = x.unit[std::min<u32>(x.s.unit, UNITS - 1)]; return target == GL_TEXTURE_2D ? u.d2 : u.cube; }
 static void win_glActiveTextureARB(u32 t) { cx().s.unit = t - 0x84c0; }
-static void win_glGenTextures(u32 n, u32 *out) { TURN; while (n--) *out++ = next_texture++; }
+static std::set<u32> free_names;        // the game has lists by the number of the texture, for numbers up to 5000: they must be used again
+static void win_glGenTextures(u32 n, u32 *out) {
+    TURN;
+    for (; n--; out++) {
+        if (free_names.empty()) { *out = next_texture++; continue; }
+        *out = *free_names.begin(); free_names.erase(free_names.begin());
+    }
+}
 static void win_glDeleteTextures(u32 n, const u32 *in) {
     TURN;
     for (; n--; in++) {
+        if (*in && *in < next_texture) free_names.insert(*in);
         auto t = textures.find(*in);
         if (t == textures.end()) continue;
         for (auto &c : contexts) if (c) for (TextureUnit &u : c->unit) { if (u.d2 == t->second) u.d2 = texture_zero[0]; if (u.cube == t->second) u.cube = texture_zero[1]; }

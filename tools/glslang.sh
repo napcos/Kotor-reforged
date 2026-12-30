@@ -4,7 +4,12 @@
 set -e
 case $1 in
 linux) cross= ;;
-windows) cross="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix" ;;
+windows)
+    case $(uname -s) in
+    MINGW*) cross= ;;       # on Windows, in the MINGW64 shell of MSYS2
+    *)  suffix=; if command -v x86_64-w64-mingw32-g++-posix >/dev/null; then suffix=-posix; fi        # Debian and Ubuntu have two of them
+        cross="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc$suffix -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++$suffix" ;;
+    esac ;;
 *) sed -n 2,3p "$0"; exit 1 ;;
 esac
 mkdir -p "$(dirname "$0")/../build"

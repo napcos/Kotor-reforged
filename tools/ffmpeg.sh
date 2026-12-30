@@ -6,7 +6,9 @@ version=n7.1.1
 sum=f117507dc501f2a6c11f9241d8d0c3213846cfad91764361af37befd6b6c523d
 case $1 in
 linux) cross= ;;
-windows) cross="--arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32-" ;;
+windows)
+    cross="--arch=x86_64 --target-os=mingw32"
+    case $(uname -s) in MINGW*) ;; *) cross="$cross --cross-prefix=x86_64-w64-mingw32-" ;; esac ;;     # on Windows, in the MINGW64 shell of MSYS2
 *) sed -n 2,3p "$0"; exit 1 ;;
 esac
 mkdir -p "$(dirname "$0")/../build"

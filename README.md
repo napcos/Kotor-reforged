@@ -1,61 +1,158 @@
 # Kotor-reforged
 
-Ricompilazione statica di Star Wars: Knights of the Old Republic (PC, 2003) per Windows a 64 bit, con miglioramenti.
-Progetto amatoriale, non affiliato ai titolari del gioco. Serve la propria copia del gioco: qui non ci sono file del gioco né codice generato da esso.
+A static recompilation of Star Wars: Knights of the Old Republic (PC, 2003) into a native 64-bit program for Linux and Windows, with improvements.
+The original x86 code is translated once, ahead of time, into x64 code; there is no emulator and no 32-bit code at run time.
 
-*A static recompilation of the PC game for 64-bit Windows. Bring your own copy: no game files or generated code are kept here.*
+This is a fan project, not affiliated with the owners of the game. **You need your own copy of the game**: this repository holds no game files and no code generated from them.
 
-## Stato
+## What it adds
 
-Si entra nel gioco, con audio e filmati. Fatto finora, sull'eseguibile GOG 1.03:
+- Full screen at the resolution of the monitor, wide screens included, with the scene wider instead of stretched. The resolution can be chosen in the game options.
+- A Vulkan renderer written for this project, in place of the old OpenGL drivers.
+- A smaller interface during play, with a size of your choice, and sharp text at high resolutions.
+- Native Linux and 64-bit Windows programs that share the same converted code.
+- Our own mixer in place of the Miles library, and FFmpeg in place of the Bink one.
 
-- Tutto il codice (circa 24.000 funzioni) è convertito in x64 e collegato in `kotor.img`, uguale per Linux e Windows.
-- `runtime` sostituisce Windows per il programma convertito: file, memoria, thread, finestra, tastiera, mouse, eccezioni e OpenGL, con SDL 2.
-- Il gioco va a schermo intero alla risoluzione dello schermo, con la scena più larga in 16:9 e l'interfaccia grande come nell'originale. Provato a 1920x1080 (solo con il Vulkan software).
-- Con i dati del gioco si arriva dal menu alla prima zona (Endar Spire), su Linux e, con Wine, nella versione Windows. Provati: creazione rapida del personaggio, scena iniziale, dialoghi, movimento, inventario, salvataggio rapido e caricamento. Il resto della partita (combattimento, altre zone) non è stato provato.
-- L'audio sostituisce la libreria Miles (`mss32`) con un mixer nostro: effetti, suoni 3D, musica e voci in streaming, MP3 e WAV. Tutti i 14.888 file di `streammusic`, `streamsounds` e `streamwaves` si decodificano. Provato registrando l'uscita, su Linux e con Wine: musica del menu, ambiente, prima battuta parlata; solo su Linux, i passi in 3D. Manca l'eco delle stanze.
-- I filmati Bink (`binkw32`) sono letti da una parte ridotta di FFmpeg. I 63 filmati del gioco si decodificano per intero. Provati nel gioco, su Linux e con Wine: i tre iniziali e l'apertura di una nuova partita, con audio e salto (Esc o clic).
-- Servono anche `patch.erf`, `modules`, `rims` e `lips`. Senza `patch.erf` quattro voci del menu non si vedono.
-- La grafica usa un motore Vulkan scritto apposta: `runtime/gl_vulkan.cpp` tiene lo stato dell'OpenGL chiesto dal gioco, `runtime/shaders.cpp` ne ricava gli shader e `runtime/vulkan.cpp` parla con la scheda. Serve una scheda con Vulkan 1.1 e texture compresse BC. Le schermate provate coincidono con quelle di Zink (OpenGL di Mesa su Vulkan), tranne le parti animate. Provato solo con Vulkan via software, non ancora con una scheda video vera.
+## State
 
-Manca il joystick. L'eseguibile Steam è cifrato e non è ancora supportato. La versione Windows non è stata provata su un vero Windows.
+The game is playable. Tested with the GOG 1.03 executable:
 
-`tools/compare.py` esegue ogni funzione, originale e convertita, con gli stessi valori casuali: ne risultano diverse circa 16 per prova. Molte si fermano presto con valori casuali, quindi il confronto non copre tutto il codice.
+- **Play**: new game, character creation, dialogues, movement, inventory, combat, experience, loot, saving and loading. The 97 areas of the game were opened one after the other; the story was not played from start to end.
+- **Hardware**: 1920x1080 at 144 frames a second on a real graphics card, on Linux with Wine. The native Linux program was tested with software Vulkan only.
+- **Windows**: tested with Wine and with Proton (GE-Proton 10-25), not yet on a real Windows.
+- **Missing**: gamepads, the echo of rooms.
+- **Steam**: the game *files* of a Steam copy are the same, but its `swkotor.exe` is encrypted and `tools/convert.py` cannot read it. Making `kotor.img` needs the GOG executable for now.
 
-## Uso
+## Running
 
-Servono Linux, gcc, g++, cmake, nasm, binutils, SDL 2, un driver Vulkan, e Python 3 con `capstone`, `pefile` e `unicorn`.
+Put these next to each other in a folder of your choice, not necessarily the one of the game:
 
+| Linux | Windows, Wine, Proton |
+| --- | --- |
+| `kotor-reforged`, `kotor.img` | `kotor-reforged.exe`, `kotor.img`, `SDL2.dll` |
+
+Start the program. It looks for the game in its own folder, then where GOG and Steam install it, and asks for the folder if it finds nothing. The folder can also be given as an argument, or written in a file `kotor-reforged.txt` next to the program.
+A graphics card with Vulkan 1.1 and BC texture compression is needed.
+
+### Settings
+
+`kotor-reforged.ini`, made in the folder of the game at the first start:
+
+| Name | Meaning |
+| --- | --- |
+| `Resolution=0x0` | Resolution of the picture, such as `1920x1080`. `0x0` is the one of the monitor. Also in the game: Options, Graphics, Screen resolution |
+| `Interface=75` | Size of text and icons during play, from 25 to 100. 100 is as large as in the original game at 800x600 |
+
+With `FullScreen=0` in `swkotor.ini` the game runs in a window.
+
+## Building
+
+There are two products:
+
+1. `kotor.img`, the converted code of the game, made by `tools/convert.py` from your `swkotor.exe` (GOG 1.03, SHA-256 `9c10e0450a6eeca417e036e3cde7474fed1f0a92aab018446d156944dea91435`). It takes a minute or two and is **the same file for Linux and Windows**, so it can be made once on either.
+2. `kotor-reforged`, the program that loads and runs it.
+
+FFmpeg (movies) and glslang (shaders) are downloaded and built by the scripts in `tools`. Everything goes to `build/`, which holds code derived from the game: **do not publish it**.
+
+### On Linux, for Linux
+
+Debian or Ubuntu:
+
+```sh
+sudo apt install gcc g++ cmake make nasm binutils curl python3 python3-capstone python3-pefile libsdl2-dev
 ```
-python3 tools/convert.py swkotor.exe build/kotor
+
+Arch:
+
+```sh
+sudo pacman -S --needed base-devel cmake nasm curl python python-capstone python-pefile sdl2-compat
+```
+
+Then, in the folder of this repository:
+
+```sh
+python3 tools/convert.py /path/to/swkotor.exe build/kotor
+
 tools/ffmpeg.sh linux
 tools/glslang.sh linux
-cmake -B build/linux && cmake --build build/linux
+cmake -B build/linux
+cmake --build build/linux -j
 cp build/kotor/kotor.img build/linux/
-build/linux/kotor-reforged /percorso/del/gioco
+
+build/linux/kotor-reforged /path/to/the/game
 ```
 
-Per Windows si compila da Linux con mingw-w64 e il pacchetto di sviluppo mingw di SDL 2. Accanto al programma servono `SDL2.dll` e `kotor.img`:
+### On Windows, for Windows
 
+Install [MSYS2](https://www.msys2.org), open its **MSYS2 MINGW64** shell (not the UCRT64 or MSYS one) and install the tools:
+
+```sh
+pacman -S --needed git make tar curl diffutils \
+    mingw-w64-x86_64-{gcc,cmake,ninja,nasm,lld,llvm,SDL2,python,python-capstone,python-pefile}
 ```
+
+Then, in the folder of this repository, in the same shell:
+
+```sh
+python tools/convert.py /c/path/to/swkotor.exe build/kotor
+
 tools/ffmpeg.sh windows
 tools/glslang.sh windows
-cmake -B build/windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw.cmake -DSDL2_DIR=.../lib/cmake/SDL2
+cmake -B build/windows -G Ninja
+cmake --build build/windows
+cp build/kotor/kotor.img /mingw64/bin/SDL2.dll build/windows/
+
+build/windows/kotor-reforged.exe
 ```
 
-Con `FullScreen=0` in `swkotor.ini` il gioco sta in una finestra grande `Width` per `Height`; `KOTOR_WINDOW=1280x720` lo fa per una volta sola.
+### On Linux, for Windows
 
-`KOTOR_LOG=1` scrive che cosa fa il programma, `KOTOR_TRACE=Window|Message` anche le chiamate con quei nomi, `KOTOR_TEST=1` prova le eccezioni all'avvio, `KOTOR_OPENGL=1` disegna con l'OpenGL del sistema al posto di Vulkan (`zink`: con quello di Mesa su Vulkan), `KOTOR_GPU=1` sceglie la scheda video numero 1, `KOTOR_VALIDATE=1` accende i controlli di Vulkan.
-`tools/glslang.sh` scarica e compila glslang, che compila gli shader; senza, resta solo l'OpenGL del sistema.
-`tools/ffmpeg.sh` scarica e compila la parte di FFmpeg che serve; senza, il programma si compila lo stesso e salta i filmati.
-Le cartelle `build/` contengono codice derivato dal gioco: non pubblicarle.
+Besides the packages for Linux above, install the mingw-w64 compiler: `g++-mingw-w64-x86-64` on Debian and Ubuntu, `mingw-w64-gcc` on Arch. Take the mingw package of SDL 2 from its [releases](https://github.com/libsdl-org/SDL/releases/tag/release-2.32.10):
 
-## Cartelle
+```sh
+mkdir -p build
+curl -L https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.tar.gz | tar xz -C build
+SDL=$PWD/build/SDL2-2.32.10/x86_64-w64-mingw32
 
-- `tools`: analisi, conversione e prove
-- `hints`: indirizzi e correzioni per l'analisi
-- `runtime`: il programma che carica ed esegue `kotor.img`
-- `runtime/x64`: macro usate dal codice convertito
-- `third_party/srw`: SRW con le correzioni elencate nel suo README
+python3 tools/convert.py /path/to/swkotor.exe build/kotor      # not needed if already done for Linux
 
-Crediti e licenze di terzi: [THIRD_PARTY.md](THIRD_PARTY.md).
+tools/ffmpeg.sh windows
+tools/glslang.sh windows
+cmake -B build/windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw.cmake -DSDL2_DIR=$SDL/lib/cmake/SDL2
+cmake --build build/windows -j
+cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
+```
+
+## How it works
+
+- `tools/analyze.py` finds the code and the addresses in `swkotor.exe`, with the help of `hints`. SRW (`third_party/srw`) turns the code, about 24,000 functions, into x64 assembly; `nasm`, the linker and `tools/pack.py` make `kotor.img`.
+- `runtime` loads the image and stands in for Windows: files, memory, threads, window, input, exceptions, sound, movies and graphics, with SDL 2. The converted code still sees 32-bit addresses.
+- `runtime/gl_vulkan.cpp` keeps the OpenGL state that the game asks for, `runtime/shaders.cpp` makes shaders from it, and `runtime/vulkan.cpp` talks to the graphics card.
+- `runtime/display.cpp` holds the changes for modern screens.
+- `tools/compare.py` (needs the Python module `unicorn`) runs every function, original and converted, with the same random values. About 16 differ in each run; many stop early with random values, so it does not cover all of the code.
+
+| Folder | Content |
+| --- | --- |
+| `tools` | analysis, conversion and checks |
+| `hints` | addresses and corrections for the analysis |
+| `runtime` | the program that loads and runs `kotor.img` |
+| `runtime/x64` | macros used by the converted code |
+| `third_party/srw` | SRW, with the fixes listed in its README |
+
+### For debugging
+
+| Variable | Effect |
+| --- | --- |
+| `KOTOR_LOG=1` | writes what the program does |
+| `KOTOR_TRACE=Window\|Message` | also the calls whose names contain these words |
+| `KOTOR_TEST=1` | checks exceptions at the start |
+| `KOTOR_WINDOW=1280x720` | runs in a window of this size |
+| `KOTOR_GPU=1` | uses graphics card number 1 |
+| `KOTOR_VALIDATE=1` | turns on the Vulkan validation layers |
+| `KOTOR_OPENGL=1` | draws with the OpenGL of the system, for comparisons (`zink`: the one of Mesa on Vulkan) |
+
+Without `KOTOR_LOG`, the log goes to `kotor-reforged.log` next to the program.
+
+## Credits
+
+Third-party code and licences: [THIRD_PARTY.md](THIRD_PARTY.md).

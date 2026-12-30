@@ -417,7 +417,47 @@ static u32 di_release(u32 self) { std::lock_guard<std::recursive_mutex> g(lock);
 
 static u32 dev_caps(u32 self, u32 *c) { bool m = devices[self].mouse; c[1] = 1; c[2] = m ? 0x112 : 0x413; c[3] = m ? 3 : 0; c[4] = m ? 4 : 128; c[5] = 0; return 0; }
 static u32 dev_set_property(u32 self, u32 property, const u32 *header) { if (property == 1) devices[self].buffer = header[4]; return 0; }
-static u32 dev_get_property(u32 self, u32 property, u32 *header) { header[4] = property == 1 ? devices[self].buffer : 0; return 0; }
+// The game shows the names of the keys, in the language of the system
+static bool key_name(u32 dik, char *name, size_t size) {
+    const Key *key = nullptr;
+    for (auto &k : keys) if (k.dik == dik) key = &k;
+    if (!key) return false;
+    *name = 0;
+#ifdef _WIN32
+    const bool extended = dik == 0x45 || (dik > 0x80 && dik != 0xc5);
+    GetKeyNameTextA(long((dik & 0x7f) << 16 | (extended ? 1u << 24 : 0u)), name, int(size));
+#endif
+    if (!*name) {
+        const char *n = SDL_GetKeyName(SDL_GetKeyFromScancode(SDL_Scancode(key->sdl)));
+        if (!*n || *n & 0x80) n = SDL_GetScancodeName(SDL_Scancode(key->sdl));
+        snprintf(name, size, "%s", n);
+    }
+    return true;
+}
+static u32 dev_object_info(u32 self, u32 *i, u32 object, u32 how) {
+    const u32 dik = how == 2 ? object >> 8 & 0xffff : object, size = i[0];
+    char name[260];
+    if (devices[self].mouse) return BAD;
+    if (!key_name(dik, name, sizeof name)) return 0x80070002;
+    std::memset(i + 1, 0, size - 4);
+    i[1] = 0x55728220; i[2] = 0x11cfd33c; i[3] = 0x4544c7bf; i[4] = 0x00005453;       // GUID_Key
+    i[5] = dik; i[6] = dik << 8 | 4;
+    std::memcpy(i + 8, name, sizeof name);
+    return 0;
+}
+static u32 dev_get_property(u32 self, u32 property, u32 *header) {
+    if (property == 20) {       // DIPROP_KEYNAME, in 16 bits
+        char name[260];
+        if (devices[self].mouse || !key_name(header[2], name, sizeof name)) return 0x80070002;
+        u16 *out = reinterpret_cast<u16 *>(header + 4);
+        int i = 0;
+        for (; name[i] && i < 259; i++) out[i] = u8(name[i]);
+        out[i] = 0;
+        return 0;
+    }
+    header[4] = property == 1 ? devices[self].buffer : 0;
+    return 0;
+}
 static u32 dev_acquire(u32 self) { std::lock_guard<std::recursive_mutex> g(lock); auto &d = devices[self]; bool was = d.acquired; d.acquired = true; return was; }
 static u32 dev_unacquire(u32 self) { std::lock_guard<std::recursive_mutex> g(lock); auto &d = devices[self]; d.acquired = false; d.data.clear(); return 0; }
 static u32 dev_state(u32 self, u32 size, u8 *out) {
@@ -448,29 +488,6 @@ static u32 dev_info(u32 self, u32 *i) { u32 size = i[0]; std::memset(i + 1, 0, s
 #ifdef _WIN32
 extern "C" __declspec(dllimport) int __stdcall GetKeyNameTextA(long, char *, int);
 #endif
-// The game shows the names of the keys, in the language of the system
-static u32 dev_object_info(u32 self, u32 *i, u32 object, u32 how) {
-    if (devices[self].mouse) return BAD;
-    const u32 dik = how == 2 ? object >> 8 & 0xffff : object, size = i[0];
-    const Key *key = nullptr;
-    for (auto &k : keys) if (k.dik == dik) key = &k;
-    if (!key) return 0x80070002;
-    std::memset(i + 1, 0, size - 4);
-    i[1] = 0x55728220; i[2] = 0x11cfd33c; i[3] = 0x4544c7bf; i[4] = 0x00005453;       // GUID_Key
-    i[5] = dik; i[6] = dik << 8 | 4;
-    char *name = reinterpret_cast<char *>(i + 8);
-#ifdef _WIN32
-    const bool extended = dik == 0x45 || (dik > 0x80 && dik != 0xc5);
-    GetKeyNameTextA(long((dik & 0x7f) << 16 | (extended ? 1u << 24 : 0u)), name, 260);
-#endif
-    if (!*name) {
-        const char *n = SDL_GetKeyName(SDL_GetKeyFromScancode(SDL_Scancode(key->sdl)));
-        if (!*n || *n & 0x80) n = SDL_GetScancodeName(SDL_Scancode(key->sdl));
-        snprintf(name, 260, "%s", n);
-    }
-    note("key %x: %s", dik, name);
-    return 0;
-}
 
 static u32 make_device(bool mouse) {
     static const Handler methods[] = {

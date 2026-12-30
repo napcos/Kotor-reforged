@@ -72,7 +72,7 @@ const std::vector<PictureSize> &picture_sizes() {
     static const std::vector<PictureSize> made = [] {
         const Display &d = display();
         std::vector<PictureSize> list;
-        for (int h : {600, 720, 768, 900, 1080, 1200, 1440, 1800, 2160, 2880}) if (h <= 2 * d.height && h != d.height) list.push_back({(d.width * h / d.height + 1) & ~1, h});
+        for (int h : {600, 720, 768, 900, 1080, 1200, 1440, 1800, 2160, 2880}) if (h <= 2 * d.height && h != d.height) list.push_back({(d.width * h + d.height / 2) / d.height, h});
         list.push_back({d.width, d.height});
         std::sort(list.begin(), list.end(), [](PictureSize a, PictureSize b) { return a.height < b.height; });
         const int height = wanted.height ? wanted.height : d.height;
@@ -145,18 +145,17 @@ static void load_extent(Guest &g) {     // reads EXTENT of a panel or of one of 
     g.eip = a[0]; g.esp += 12;
 }
 
-// The place of a surface in the list of what is drawn by order, from its texture. Sometimes, after a change of area, it is
-// a number out of a texture already gone, and the game wrote outside of its 5000 lists
-static u32 order_of(u32 texture) {
-    const u32 order = u32(call(guest_function(0x420bf0), texture));
-    if (order < 5000) return order;
-    note("texture %x with order %x", texture, order);
-    return 0;
+// The name of a key in a message, from the texts of the game, so in its language: the original asks the system
+static void key_name(Guest &g) {
+    u32 *a = at<u32>(g.esp);
+    const u32 row = a[2] - 6;       // of bindablekeys.2da
+    if (row > 84) { g.eax = u32(call_method(guest_function(0x5df640), *at<u32>(0x7a39e4), a[1], a[2])); g.eip = a[0]; g.esp += 12; return; }
+    a[2] = 48060 + (row < 19 ? row : row < 20 ? 18 : row < 22 ? 19 : row < 24 ? 20 : row - 3);
+    g.ecx = *at<u32>(0x7a3a08); g.eip = guest_function(0x41e8f0);
 }
-static void do_order_of(Guest &g) { g.eax = order_of(*at<u32>(g.ecx)); g.eip = *at<u32>(g.esp); g.esp += 4; }
 
 static const Replacement list[] = {
-    {0x47af00, "order_of", do_order_of},
+    {0x5f4df0, "key_name", key_name},
     {0x5f0ce0, "size_from_settings", do_size_from_settings},
     {0x5f0c60, "size_is_good", stdcall<size_is_good>},
     {0x409dc0, "load_extent", load_extent},
