@@ -1,0 +1,667 @@
+// The window before the game. Everything is a list of rows, so that mouse, keyboard and controller do the same things.
+#include "display.hpp"
+#include "files.hpp"
+#include "launcher.hpp"
+#include "pad.hpp"
+#include "settings.hpp"
+#include <SDL.h>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <thread>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#define STBTT_STATIC
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "../third_party/stb/stb_truetype.h"
+#define STBI_NO_STDIO
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#include "../third_party/stb/stb_image.h"
+#pragma GCC diagnostic pop
+extern "C" { extern const u8 logo_png[], logo_png_end[], font_text[], font_text_end[], font_title[], font_title_end[]; }
+namespace fs = std::filesystem;
+
+namespace {
+constexpr SDL_Color GOLD{222, 180, 112, 255}, PALE{226, 232, 240, 255}, DIM{138, 154, 176, 255}, CARD{16, 26, 44, 225}, LIT{34, 54, 86, 240}, RED{240, 130, 110, 255}, INK{24, 18, 8, 255};
+struct Box { float x, y, w, h; bool has(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; } };
+
+SDL_Window *window; SDL_Renderer *renderer;
+float scale = 1;                        // the layout is made for 1120x700
+int width = 1120, height = 700;         // of the window, in that measure
+
+// ---- Drawing
+void shape(Box b, float radius, SDL_Color top, SDL_Color bottom) {      // a box with round corners and soft edges
+    std::vector<SDL_Vertex> v; std::vector<int> n;
+    const float x = b.x * scale, y = b.y * scale, w = b.w * scale, h = b.h * scale, r = std::min(radius * scale, std::min(w, h) / 2);
+    auto colour = [&](float at, bool out) { const float t = std::clamp((at - y) / std::max(h, 1.0f), 0.0f, 1.0f); auto mix = [&](u8 a, u8 c) { return u8(a + (c - a) * t); };
+        return SDL_Color{mix(top.r, bottom.r), mix(top.g, bottom.g), mix(top.b, bottom.b), out ? u8(0) : mix(top.a, bottom.a)}; };
+    v.push_back({{x + w / 2, y + h / 2}, colour(y + h / 2, false), {}});
+    const int steps = 8, points = 4 * (steps + 1);
+    for (int c = 0; c < 4; c++) for (int i = 0; i <= steps; i++) {
+        const float a = float(M_PI) / 2 * (float(c) + float(i) / steps), cx = c == 0 || c == 3 ? x + w - r : x + r, cy = c < 2 ? y + h - r : y + r;
+        for (float d : {-0.5f, 0.5f}) { const float px = cx + (r + d) * std::cos(a), py = cy + (r + d) * std::sin(a); v.push_back({{px, py}, colour(py, d > 0), {}}); }
+    }
+    for (int i = 0; i < points; i++) { const int a = 1 + 2 * i, c = 1 + 2 * ((i + 1) % points); for (int k : {0, a, c, a, a + 1, c, c, a + 1, c + 1}) n.push_back(k); }
+    SDL_RenderGeometry(renderer, nullptr, v.data(), int(v.size()), n.data(), int(n.size()));
+}
+void shape(Box b, float radius, SDL_Color c) { shape(b, radius, c, c); }
+void veil(SDL_Color c) { SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a); SDL_RenderFillRect(renderer, nullptr); }
+void arrow(float x, float y, float size, int way, SDL_Color c) {        // way: -1 left, 1 right, 2 down
+    SDL_Vertex v[3];
+    const float s = size * scale; x *= scale; y *= scale;
+    if (way == 2) { v[0].position = {x - s, y - s * 0.55f}; v[1].position = {x + s, y - s * 0.55f}; v[2].position = {x, y + s * 0.65f}; }
+    else { v[0].position = {x - s * 0.55f * float(way), y - s}; v[1].position = {x - s * 0.55f * float(way), y + s}; v[2].position = {x + s * 0.65f * float(way), y}; }
+    for (auto &p : v) p.color = c;
+    SDL_RenderGeometry(renderer, nullptr, v, 3, nullptr, 0);
+}
+
+// ---- Text
+struct Glyph { SDL_Texture *texture; int w, h, left, top; float advance; };
+struct Font { stbtt_fontinfo info; std::map<std::pair<int, int>, Glyph> made; } fonts[2];
+int next_letter(const char *&s) {       // UTF-8
+    const u8 *p = reinterpret_cast<const u8 *>(s);
+    int c = *p, more = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
+    if (more) c &= 0x3f >> more;
+    s++;
+    while (more-- && (*s & 0xc0) == 0x80) c = c << 6 | (*s++ & 0x3f);
+    return c;
+}
+const Glyph &glyph(Font &f, int size, int c) {
+    auto [i, fresh] = f.made.try_emplace({size, c});
+    Glyph &g = i->second;
+    if (!fresh) return g;
+    const float s = stbtt_ScaleForPixelHeight(&f.info, float(size));
+    int advance, bearing;
+    stbtt_GetCodepointHMetrics(&f.info, c, &advance, &bearing);
+    g = {nullptr, 0, 0, 0, 0, float(advance) * s};
+    if (u8 *bits = stbtt_GetCodepointBitmap(&f.info, s, s, c, &g.w, &g.h, &g.left, &g.top)) {
+        std::vector<u32> all(size_t(g.w * g.h));
+        for (size_t k = 0; k < all.size(); k++) all[k] = 0xffffff | u32(bits[k]) << 24;
+        g.texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, g.w, g.h);
+        SDL_UpdateTexture(g.texture, nullptr, all.data(), g.w * 4);
+        SDL_SetTextureBlendMode(g.texture, SDL_BLENDMODE_BLEND);
+        stbtt_FreeBitmap(bits, nullptr);
+    }
+    return g;
+}
+enum Align { LEFT, MIDDLE, RIGHT };
+float text_width(const std::string &s, float size, bool title = false) {
+    float w = 0;
+    for (const char *p = s.c_str(); *p;) w += glyph(fonts[title], int(size * scale + 0.5f), next_letter(p)).advance;
+    return w / scale;
+}
+void text(const std::string &s, float x, float y, float size, SDL_Color c, bool title = false, Align align = LEFT) {      // y: the middle of the letters
+    Font &f = fonts[title];
+    const int pixels = int(size * scale + 0.5f);
+    float at = x * scale - (align == LEFT ? 0 : text_width(s, size, title) * scale / (align == MIDDLE ? 2 : 1));
+    const float base = std::round(y * scale + float(pixels) * 0.24f);
+    for (const char *p = s.c_str(); *p;) {
+        const Glyph &g = glyph(f, pixels, next_letter(p));
+        if (g.texture) {
+            SDL_Rect to{int(std::round(at)) + g.left, int(base) + g.top, g.w, g.h};
+            SDL_SetTextureColorMod(g.texture, c.r, c.g, c.b); SDL_SetTextureAlphaMod(g.texture, c.a);
+            SDL_RenderCopy(renderer, g.texture, nullptr, &to);
+        }
+        at += g.advance;
+    }
+}
+std::string shortened(std::string s, float size, float room) {          // loses its beginning: the end of a path says more
+    if (text_width(s, size) <= room) return s;
+    while (!s.empty() && text_width("..." + s, size) > room) { s.erase(0, 1); while (!s.empty() && (s[0] & 0xc0) == 0x80) s.erase(0, 1); }
+    return "..." + s;
+}
+std::vector<std::string> lines(const std::string &s, float size, float room) {
+    std::vector<std::string> out(1);
+    for (size_t i = 0; i < s.size();) {
+        size_t e = std::min(s.find(' ', i), s.size());
+        const std::string word = s.substr(i, e - i);
+        if (!out.back().empty() && text_width(out.back() + " " + word, size) > room) out.emplace_back();
+        out.back() += (out.back().empty() ? "" : " ") + word;
+        i = e + 1;
+    }
+    return out;
+}
+
+// ---- Pictures
+struct Picture { int w = 0, h = 0; std::vector<u8> bits; SDL_Texture *texture = nullptr; int made = 0; } logo, back;
+void picture_load(Picture &p, const u8 *data, size_t size) { int n; if (u8 *b = stbi_load_from_memory(data, int(size), &p.w, &p.h, &n, 4)) { p.bits.assign(b, b + p.w * p.h * 4); stbi_image_free(b); } }
+void picture_size(Picture &p, int w) {      // each pixel is the mean of what it covers
+    if (p.bits.empty() || p.made == w || w < 1) return;
+    p.made = w;
+    const int h = std::max(p.h * w / p.w, 1);
+    std::vector<u8> out(size_t(w * h * 4));
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        const int x0 = x * p.w / w, x1 = std::max((x + 1) * p.w / w, x0 + 1), y0 = y * p.h / h, y1 = std::max((y + 1) * p.h / h, y0 + 1);
+        u32 sum[4] = {};
+        for (int j = y0; j < y1; j++) for (int i = x0; i < x1; i++) { const u8 *s = &p.bits[size_t(4 * (j * p.w + i))]; for (int k = 0; k < 3; k++) sum[k] += u32(s[k]) * s[3]; sum[3] += s[3]; }
+        u8 *d = &out[size_t(4 * (y * w + x))];
+        for (int k = 0; k < 3; k++) d[k] = u8(sum[3] ? sum[k] / sum[3] : 0);
+        d[3] = u8(sum[3] / u32((x1 - x0) * (y1 - y0)));
+    }
+    if (p.texture) SDL_DestroyTexture(p.texture);
+    p.texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
+    SDL_UpdateTexture(p.texture, nullptr, out.data(), w * 4);
+    SDL_SetTextureBlendMode(p.texture, SDL_BLENDMODE_BLEND);
+}
+
+// ---- What can be chosen
+struct Row {
+    std::string label, hint;
+    std::vector<std::string> options;           // empty: a button, or only a title without `press`
+    int value = 0; bool slider = false;
+    std::function<void(int)> set;
+    std::function<void()> press;
+    bool title() const { return options.empty() && !press; }
+};
+enum Page { GAME, VIDEO, SOUND, CONTROLLER, PAGES };
+struct Settings {
+    int size = 0, interface_size = 75, full = 1, smooth = 0, vsync = 1, aniso = 1, effects = 1, shadows = 1, soft = 1, grass = 1, textures = 2, brightness = 57, echo = 1;
+    PadSettings pad;
+} chosen;
+std::vector<PictureSize> sizes;                 // [0]: the one of the screen
+std::string folder, message; bool bad;          // message: at the bottom; bad: in red
+const char *const VIDEO_PART = "Graphics Options", *const SOUND_PART = "Sound Options", *const OUR_PART = "KOTOR Reforged";
+
+void settings_open() {
+    files_start(folder.c_str(), "");
+    Settings s;
+    SDL_DisplayMode m{1920, 1080};
+    SDL_GetDesktopDisplayMode(0, &m);
+    sizes = {{0, 0}};
+    for (int h : {600, 720, 768, 900, 1080, 1200, 1440, 1800, 2160, 2880}) if (h <= 2 * m.h && h != m.h) sizes.push_back({(m.w * h + m.h / 2) / m.h, h});
+    PictureSize now{};
+    if (std::sscanf(setting(OUR_SETTINGS, OUR_PART, "Resolution").c_str(), "%dx%d", &now.width, &now.height) == 2 && now.width >= 320 && now.height >= 240) {
+        for (size_t i = 1; i < sizes.size(); i++) if (sizes[i].width == now.width && sizes[i].height == now.height) s.size = int(i);
+        if (!s.size) { s.size = int(sizes.size()); sizes.push_back(now); }
+    }
+    s.interface_size = std::clamp(setting(OUR_SETTINGS, OUR_PART, "Interface", 75), 25, 100);
+    auto game = [](const char *name, int &v, int low, int high) { v = std::clamp(setting(GAME_SETTINGS, VIDEO_PART, name, v), low, high); };
+    game("FullScreen", s.full, 0, 1); game("Anti Aliasing", s.smooth, 0, 8); game("V-Sync", s.vsync, 0, 1); game("Anisotropy", s.aniso, 1, 16); game("Frame Buffer", s.effects, 0, 1); game("Shadows", s.shadows, 0, 1);
+    game("Soft Shadows", s.soft, 0, 1); game("Grass", s.grass, 0, 1); game("Texture Quality", s.textures, 0, 2); game("Brightness", s.brightness, 0, 100);
+    // The original leaves the echo off; here it is on until somebody chooses
+    if (!setting(OUR_SETTINGS, OUR_PART, "Launcher").empty()) s.echo = setting(GAME_SETTINGS, SOUND_PART, "EAX", 0) != 0;
+    s.pad.read();
+    chosen = s;
+}
+bool settings_save() {
+    const Settings &s = chosen;
+    auto n = [](int v) { return std::to_string(v); };
+    const PictureSize size = sizes[size_t(s.size)];
+    bool good = settings_change(OUR_SETTINGS, OUR_PART, {{"Resolution", n(size.width) + "x" + n(size.height)}, {"Interface", n(s.interface_size)}, {"Launcher", "1"}}) && s.pad.write();
+    good = good && settings_change(GAME_SETTINGS, VIDEO_PART, {{"FullScreen", n(s.full)}, {"Anti Aliasing", n(s.smooth)}, {"V-Sync", n(s.vsync)}, {"Anisotropy", n(s.aniso)}, {"Frame Buffer", n(s.effects)}, {"Shadows", n(s.shadows)},
+                                                                 {"Soft Shadows", n(s.soft)}, {"Grass", n(s.grass)}, {"Texture Quality", n(s.textures)}, {"Brightness", n(s.brightness)}});
+    return good && settings_change(GAME_SETTINGS, SOUND_PART, s.echo ? std::vector<std::pair<std::string, std::string>>{{"EAX", "3"}, {"Force Software", "0"}} : std::vector<std::pair<std::string, std::string>>{{"EAX", "0"}});
+}
+
+// ---- Work that takes time, away from the window
+std::atomic<int> working{0};                    // 1: a dialog of the system, 2: making kotor.img
+std::mutex lock; std::string found, step; int percent, result; bool ready;      // of that work
+enum { FOLDER, PROGRAM, IMAGE } asked;
+FILE *report;
+void begin(int kind, std::function<void()> f) { working = kind; ready = false; std::thread([f] { f(); std::lock_guard<std::mutex> g(lock); ready = true; }).detach(); }
+
+std::string converter() {                       // the folder with what makes kotor.img, in the packages that have it
+    std::error_code e;
+    const std::string p = program_place() + "converter/";
+    return fs::exists(p + "tools/prepare.py", e) ? p : "";
+}
+std::string game_program() {                    // swkotor.exe, however it is written
+    std::error_code e;
+    for (auto i = fs::directory_iterator(folder, e); !e && i != fs::directory_iterator(); i.increment(e))
+        if (!SDL_strcasecmp(i->path().filename().string().c_str(), "swkotor.exe")) return i->path().string();
+    return "";
+}
+void make_image(const std::string &exe) {
+    const std::string p = converter();
+    percent = 0; step.clear(); asked = IMAGE;
+    report = fopen((user_place() + "converter.log").c_str(), "w");
+#ifdef _WIN32
+    const std::string python = p + "python/python.exe";
+#else
+    const std::string python = p + "python/bin/python3";
+#endif
+    begin(2, [=] {
+        result = run_program({python, "-I", p + "tools/prepare.py", exe, user_place()}, [](const std::string &l) {
+            std::lock_guard<std::mutex> g(lock);
+            if (report) { fprintf(report, "%s\n", l.c_str()); fflush(report); }
+            int n = 0;
+            if (std::sscanf(l.c_str(), "@ %d", &n) == 1) percent = n;
+        });
+        if (report) fclose(report);
+        report = nullptr;
+    });
+}
+
+// ---- The state of the window
+Page page = GAME; int focus = -1; float scroll = 0;             // focus: a row; -1: the pages at the left; -2: the button to play
+bool keys_used = false;                 // the choice is shown for keyboard and controller only
+std::vector<Row> rows;
+struct Popup { bool open = false; std::string title; std::vector<std::string> options; int value = 0; float scroll = 0; std::function<void(int)> set; } popup;
+bool leaving = false, playing = false, wrong_program = false;
+std::vector<std::pair<Box, std::function<void()>>> spots;       // what the mouse can press now
+std::vector<Box> row_boxes;
+float content = 0;                      // the height of all rows
+constexpr float SIDE = 300, TOP = 96, FOOT = 74;
+
+void browse(const std::string &at) {            // without a dialog of the desktop: folders in a list
+    std::vector<std::string> names; std::error_code e;
+    for (auto i = fs::directory_iterator(at, e); !e && i != fs::directory_iterator(); i.increment(e)) { std::error_code f; const std::string n = i->path().filename().string(); if (i->is_directory(f) && n[0] != '.') names.push_back(n); }
+    std::sort(names.begin(), names.end());
+    names.insert(names.begin(), "..");
+    popup = {true, at, names, 0, 0, [=](int i) {
+        const std::string next = (i ? fs::path(at) / names[size_t(i)] : fs::path(at).parent_path()).string();
+        if (is_game(next)) { folder = next; remember_game(folder); settings_open(); message.clear(); } else browse(next);
+    }};
+}
+void choose_folder() {
+    if (!can_ask()) { const char *home = getenv("HOME"); browse(home ? home : "/"); return; }
+    asked = FOLDER;
+    begin(1, [] { std::string f = ask_folder(); std::lock_guard<std::mutex> g(lock); found = f; });
+}
+void play() {
+    if (working) return;
+    message.clear(); bad = true;
+    if (!is_game(folder)) { message = say("Scegli prima la cartella del gioco.", "Choose the folder of the game first."); page = GAME; focus = 0; return; }
+    if (!settings_save()) { message = say("Non riesco a scrivere le impostazioni nella cartella del gioco.", "The settings cannot be written in the folder of the game."); return; }
+    if (find_image().empty()) {
+        if (converter().empty()) { message = say("Manca kotor.img, e questo pacchetto non ha gli strumenti per crearlo.", "kotor.img is missing, and this package has no tools to make it."); return; }
+        const std::string exe = game_program();
+        if (exe.empty()) { message = say("Nella cartella del gioco non c'è swkotor.exe.", "There is no swkotor.exe in the folder of the game."); return; }
+        make_image(exe);
+        return;
+    }
+    playing = true;
+}
+void work_done() {
+    std::lock_guard<std::mutex> g(lock);
+    if (!working || !ready) return;
+    working = 0; bad = true;
+    if (asked == FOLDER && !found.empty()) {
+        if (!is_game(found)) message = say("In questa cartella non c'è il gioco: manca il file chitin.key.", "The game is not in this folder: there is no file chitin.key.");
+        else { folder = found; remember_game(folder); settings_open(); message.clear(); }
+    } else if (asked == PROGRAM && !found.empty()) make_image(found);
+    else if (asked == IMAGE) {
+        wrong_program = result == 3 || result == 4;
+        if (!result && !find_image().empty()) { playing = true; return; }
+        message = result == 3 ? say("Lo swkotor.exe di Steam è cifrato e non si può preparare: serve quello di GOG 1.03.", "The swkotor.exe of Steam is encrypted and cannot be prepared: the one of GOG 1.03 is needed.")
+                : result == 4 ? say("Questo swkotor.exe non è quello di GOG 1.03, l'unico che so preparare.", "This swkotor.exe is not the one of GOG 1.03, the only one that can be prepared.")
+                : say("La preparazione non è riuscita: vedi converter.log in ", "The preparation failed: see converter.log in ") + (result == 3 || result == 4 ? "" : user_place());
+        page = GAME;
+    }
+    found.clear();
+}
+
+Row choice(const char *label, const char *hint, std::vector<std::string> options, int value, std::function<void(int)> set, bool slider = false) {
+    value = std::clamp(value, 0, std::max(int(options.size()) - 1, 0));
+    return {label, hint, std::move(options), value, slider, std::move(set), nullptr};
+}
+Row yes_no(const char *label, const char *hint, int &v) { return choice(label, hint, {"No", say("Sì", "Yes")}, v, [&v](int i) { v = i; }); }
+Row flag(const char *label, const char *hint, bool &v) { return choice(label, hint, {"No", say("Sì", "Yes")}, v, [&v](int i) { v = i != 0; }); }
+Row number(const char *label, const char *hint, int &v, int low, int high, int by, const char *unit) {
+    std::vector<std::string> o;
+    for (int i = low; i <= high; i += by) o.push_back(std::to_string(i) + unit);
+    const int value = (std::clamp(v, low, high) - low + by / 2) / by;
+    return {label, hint, o, value, true, [&v, low, by](int i) { v = low + i * by; }, nullptr};
+}
+Row one_of(const char *label, const char *hint, std::vector<std::pair<int, std::string>> list, int &v) {
+    std::vector<std::string> o; int value = 0;
+    for (size_t i = 0; i < list.size(); i++) { o.push_back(list[i].second); if (list[i].first <= v) value = int(i); }
+    return {label, hint, o, value, false, [&v, list](int i) { v = list[size_t(i)].first; }, nullptr};
+}
+void make_rows() {
+    rows.clear();
+    Settings &s = chosen;
+    const bool has = is_game(folder);
+    if (page == GAME) {
+        rows.push_back({say("Scegli la cartella del gioco", "Choose the folder of the game"), has ? folder : say("È quella con il file chitin.key. Vanno bene sia GOG sia Steam.", "The one with the file chitin.key, from GOG or Steam."), {}, 0, false, nullptr, choose_folder});
+        if (wrong_program) rows.push_back({say("Scegli lo swkotor.exe di GOG", "Choose the swkotor.exe of GOG"), say("Serve una volta sola, per preparare il gioco", "Needed only once, to prepare the game"), {}, 0, false, nullptr, [] {
+            if (!can_ask()) return;
+            asked = PROGRAM;
+            begin(1, [] { std::string f = ask_program(); std::lock_guard<std::mutex> g(lock); found = f; });
+        }});
+        rows.push_back({find_image().empty() ? say("Il gioco va ancora preparato", "The game is still to be prepared") : say("Il gioco è pronto", "The game is ready"),
+                        find_image().empty() ? say("Al primo avvio il tuo swkotor.exe viene convertito. Ci vogliono uno o due minuti, una volta sola.", "At the first start your swkotor.exe is converted. It takes a minute or two, only once.")
+                                             : say("Premi Gioca per cominciare.", "Press Play to begin."), {}, 0, false, nullptr, nullptr});
+    } else if (!has) rows.push_back({say("Scegli prima la cartella del gioco", "Choose the folder of the game first"), say("Le impostazioni sono salvate lì.", "The settings are saved there."), {}, 0, false, nullptr, [] { page = GAME; focus = 0; }});
+    else if (page == VIDEO) {
+        SDL_DisplayMode m{};
+        SDL_GetDesktopDisplayMode(0, &m);
+        std::vector<std::string> o;
+        for (const PictureSize &z : sizes) o.push_back(z.width ? std::to_string(z.width) + " x " + std::to_string(z.height) : say("Dello schermo (", "Of the screen (") + std::to_string(m.w) + " x " + std::to_string(m.h) + ")");
+        rows.push_back(choice(say("Risoluzione", "Resolution"), say("Oltre quella dello schermo: più pulita, ma più pesante", "Above the one of the screen: cleaner, and heavier"), o, s.size, [&s](int i) { s.size = i; }));
+        rows.push_back(yes_no(say("Schermo intero", "Full screen"), "", s.full));
+        rows.push_back(number(say("Grandezza di scritte e icone", "Size of text and icons"), say("100%: come nel gioco originale a 800x600", "100%: as in the original game at 800x600"), s.interface_size, 25, 100, 5, "%"));
+        rows.push_back(one_of("Antialiasing", say("Toglie le scalette dai bordi", "Smooth edges"), {{0, "No"}, {2, "2x"}, {4, "4x"}, {8, "8x"}}, s.smooth));
+        rows.push_back(one_of(say("Filtro anisotropico", "Anisotropic filter"), say("Pavimenti e pareti nitidi anche in lontananza", "Sharp floors and walls in the distance"), {{1, "No"}, {2, "2x"}, {4, "4x"}, {8, "8x"}, {16, "16x"}}, s.aniso));
+        rows.push_back(yes_no("V-Sync", say("Evita le immagini spezzate", "No torn pictures"), s.vsync));
+        rows.push_back(yes_no(say("Effetti speciali", "Frame buffer effects"), say("Bagliori e distorsioni", "Glow and distortions"), s.effects));
+        rows.push_back(yes_no(say("Ombre", "Shadows"), "", s.shadows));
+        rows.push_back(yes_no(say("Ombre sfumate", "Soft shadows"), "", s.soft));
+        rows.push_back(yes_no(say("Erba", "Grass"), "", s.grass));
+        rows.push_back(choice(say("Qualità delle texture", "Texture quality"), "", {say("Bassa", "Low"), say("Media", "Medium"), say("Alta", "High")}, s.textures, [&s](int i) { s.textures = i; }));
+        rows.push_back(number(say("Luminosità", "Brightness"), "", s.brightness, 0, 100, 1, "%"));
+    } else if (page == SOUND)
+        rows.push_back(yes_no(say("Echi degli ambienti", "Echo of the rooms"), say("Ogni stanza ha il suo eco, come con le schede EAX del 2003", "Each room has its own echo, as with the EAX cards of 2003"), s.echo));
+    else if (page == CONTROLLER) {
+        PadSettings &p = s.pad;
+        const PadLabels labels = p.labels == PAD_AUTO ? pad_type() : PadLabels(p.labels);
+        rows.push_back(flag(say("Usa il controller", "Use the controller"), "", p.enabled));
+        rows.push_back(choice(say("Tipo di controller", "Kind of controller"), say("Solo per i nomi dei tasti qui sotto", "Only for the names of the buttons below"), {say("Automatico", "Automatic"), "Xbox", "PlayStation", "Steam"}, p.labels, [&p](int i) { p.labels = i; }));
+        rows.push_back(number(say("Velocità della visuale", "Speed of the camera"), "", p.sensitivity, 20, 200, 10, "%"));
+        rows.push_back(number(say("Zona morta delle levette", "Dead zone of the sticks"), say("Più alta se il personaggio si muove da solo", "Higher if the character moves by itself"), p.dead_zone, 0, 60, 1, "%"));
+        rows.push_back(flag(say("Inverti la visuale in orizzontale", "Invert the camera sideways"), "", p.invert_x));
+        rows.push_back(flag(say("Inverti la visuale in verticale", "Invert the camera up and down"), say("Quando si guarda intorno in prima persona", "In first person view"), p.invert_y));
+        rows.push_back(flag(say("Scambia le levette", "Swap the sticks"), "", p.swap_sticks));
+        std::vector<std::string> o;
+        for (int i = 0; i < pad_action_count; i++) o.push_back(italian() ? pad_actions[i].italian : pad_actions[i].english);
+        const std::string shoulder = pad_label(PAD_LB, labels);
+        for (int set = 0; set < 2; set++) {
+            rows.push_back({set ? say("Tenendo premuto ", "While holding ") + shoulder : say("Tasti durante il gioco", "Buttons in the game"),
+                            set ? say("Con la levetta destra si muove anche il puntatore: ", "The right stick also moves the pointer: ") + std::string(pad_label(PAD_RT, labels)) + say(" e ", " and ") + pad_label(PAD_LT, labels) + say(" sono i tasti del mouse", " are the buttons of the mouse") : "", {}, 0, false, nullptr, nullptr});
+            for (int b = 0; b < PAD_BUTTONS; b++) {
+                if (b == PAD_LB || (set && (b == PAD_LT || b == PAD_RT))) continue;
+                rows.push_back(choice(((set ? shoulder + " + " : "") + pad_label(b, labels)).c_str(), "", o, p.actions[set][b], [&p, set, b](int i) { p.actions[set][b] = i; }));
+            }
+        }
+        rows.push_back({say("Rimetti i tasti consigliati", "Back to the suggested buttons"), "", {}, 0, false, nullptr, [&p] { const PadSettings fresh; std::copy(&fresh.actions[0][0], &fresh.actions[0][0] + 2 * PAD_BUTTONS, &p.actions[0][0]); }});
+    }
+    focus = std::min(focus, int(rows.size()) - 1);
+}
+void change(int i, int by) {
+    Row &r = rows[size_t(i)];
+    if (r.options.empty()) return;
+    const int n = int(r.options.size()), v = r.slider || n > 6 ? std::clamp(r.value + by, 0, n - 1) : (r.value + by + n) % n;
+    r.set(v);
+}
+void press(int i) {
+    Row r = rows[size_t(i)];
+    if (r.press) r.press();
+    else if (r.options.size() == 2) change(i, 1);
+    else if (!r.options.empty()) popup = {true, r.label, r.options, r.value, 1e9f, r.set};
+}
+void show_focus() {
+    if (focus < 0 || focus >= int(row_boxes.size())) return;
+    const Box b = row_boxes[size_t(focus)]; const float low = float(height) - FOOT - 10;
+    if (b.y < TOP + 40) scroll -= TOP + 40 - b.y; else if (b.y + b.h > low) scroll += b.y + b.h - low;
+}
+void go_page(int by) { page = Page((page + by + PAGES) % PAGES); scroll = 0; if (focus >= 0) focus = 0; make_rows(); while (focus >= 0 && focus + 1 < int(rows.size()) && rows[size_t(focus)].title()) focus++; }
+
+enum Order { UP, DOWN, TO_LEFT, TO_RIGHT, OK, BACK, NEXT_PAGE, LAST_PAGE, START };
+void order(Order o) {
+    keys_used = true;
+    if (working) return;
+    if (popup.open) {
+        const int n = int(popup.options.size());
+        if (o == UP) popup.value = std::max(popup.value - 1, 0); else if (o == DOWN) popup.value = std::min(popup.value + 1, n - 1);
+        else if (o == OK) { auto set = popup.set; const int v = popup.value; popup.open = false; set(v); return; }
+        else if (o == BACK) popup.open = false;
+        popup.scroll = 1e9f;        // to the one chosen
+        return;
+    }
+    switch (o) {
+        case START: play(); break;
+        case NEXT_PAGE: go_page(1); break;
+        case LAST_PAGE: go_page(-1); break;
+        case UP: case DOWN: {
+            const int by = o == UP ? -1 : 1;
+            if (focus == -1) { if (by > 0 && page == PAGES - 1) focus = -2; else if (by > 0 || page > 0) go_page(by); break; }
+            if (focus == -2) { if (by < 0) focus = -1; break; }
+            int i = focus + by;
+            while (i >= 0 && i < int(rows.size()) && rows[size_t(i)].title()) i += by;
+            if (i >= 0 && i < int(rows.size())) focus = i; else if (by < 0) scroll = 0;
+            break;
+        }
+        case TO_LEFT: if (focus >= 0) { if (rows[size_t(focus)].options.empty()) focus = -1; else change(focus, -1); } break;
+        case TO_RIGHT: if (focus == -1) { focus = 0; while (focus + 1 < int(rows.size()) && rows[size_t(focus)].title()) focus++; } else if (focus >= 0) change(focus, 1); break;
+        case OK: if (focus == -2) play(); else if (focus == -1) { order(TO_RIGHT); } else press(focus); break;
+        case BACK: if (focus != -1) focus = -1; else leaving = true; break;
+    }
+    make_rows();
+    show_focus();
+}
+
+// ---- The picture
+void draw(float mx, float my) {
+    spots.clear(); row_boxes.clear();
+    const float w = float(width), h = float(height);
+    shape({-20, -20, w + 40, h + 40}, 0, {10, 16, 30, 255}, {3, 5, 11, 255});
+    if (!back.bits.empty()) {
+        const float need = std::max(w * scale, h * scale * float(back.w) / (float(back.h) * 0.74f));     // below there is only small print
+        picture_size(back, int(need));
+        const int bh = back.h * back.made / back.w;
+        SDL_Rect to{int(w * scale - need) / 2, 0, back.made, bh};
+        SDL_RenderCopy(renderer, back.texture, nullptr, &to);
+        veil({4, 8, 18, 185});
+    }
+    shape({-20, -20, SIDE + 20, h + 40}, 0, {6, 11, 22, 215});
+    shape({SIDE - 1, 0, 1.5f, h}, 0, {222, 180, 112, 0}, {222, 180, 112, 130});
+
+    // The left side
+    picture_size(logo, int(340 * scale));        // its sides are empty
+    if (logo.texture) { SDL_Rect to{int((SIDE - 340) / 2 * scale), int(8 * scale), logo.made, logo.h * logo.made / logo.w}; SDL_RenderCopy(renderer, logo.texture, nullptr, &to); }
+    const char *const names[] = {say("Gioco", "Game"), "Video", say("Suono", "Sound"), "Controller"};
+    const bool free = !popup.open && !working;
+    for (int i = 0; i < PAGES; i++) {
+        const Box b{24, 168 + 56 * float(i), SIDE - 48, 46};
+        const bool on = page == i, over = free && b.has(mx, my);
+        if (on) shape(b, 8, LIT); else if (over) shape(b, 8, CARD);
+        if (on) shape({b.x, b.y + 9, 4, b.h - 18}, 2, GOLD);
+        if (on && focus == -1 && keys_used && free) { shape({b.x, b.y + b.h - 2, b.w, 2}, 1, GOLD); }
+        text(names[i], b.x + 22, b.y + b.h / 2, 24, on ? GOLD : PALE, true);
+        if (free) spots.push_back({b, [i] { page = Page(i); scroll = 0; focus = -1; }});
+    }
+    const Box start{24, h - 92, SIDE - 48, 64};
+    const bool over = free && (start.has(mx, my) || (focus == -2 && keys_used));
+    if (over) shape({start.x - 3, start.y - 3, start.w + 6, start.h + 6}, 12, {255, 226, 170, 120});
+    shape(start, 10, over ? SDL_Color{246, 208, 138, 255} : GOLD, {168, 122, 62, 255});
+    text(say("GIOCA", "PLAY"), start.x + start.w / 2, start.y + start.h / 2, 34, INK, true, MIDDLE);
+    if (free) spots.push_back({start, play});
+
+    // The rows
+    const float left = SIDE + 34, room = w - left - 34, low = h - FOOT;
+    make_rows();
+    auto row_height = [&](const Row &r) { return r.title() && page == CONTROLLER ? 58.0f : r.hint.empty() ? 50.0f : 62.0f; };
+    content = 0;
+    for (const Row &r : rows) content += row_height(r) + 8;
+    scroll = std::clamp(scroll, 0.0f, std::max(content - (low - TOP), 0.0f));
+    const SDL_Rect clip{int(SIDE * scale), int((TOP - 8) * scale), int((w - SIDE) * scale), int((low - TOP + 8) * scale)};
+    SDL_RenderSetClipRect(renderer, &clip);
+    float y = TOP - scroll;
+    const bool inside = free && my >= TOP - 8 && my < low;
+    for (size_t i = 0; i < rows.size(); i++) {
+        const Row &r = rows[i];
+        const Box b{left, y, room, row_height(r)};
+        y += b.h + 8;
+        row_boxes.push_back(b);
+        if (b.y > low || b.y + b.h < TOP - 8) continue;
+        const float middle = b.y + b.h / 2, up = r.hint.empty() ? middle : b.y + 22, down = b.y + 44;
+        const bool title = r.title() && page == CONTROLLER, chosen_now = focus == int(i) && keys_used && free;
+        if (!title) shape(b, 9, (inside && b.has(mx, my) && !r.title()) || chosen_now ? LIT : CARD);
+        if (chosen_now) shape({b.x, b.y + 10, 4, b.h - 20}, 2, GOLD);
+        text(r.label, b.x + (title ? 4 : 20), title && !r.hint.empty() ? b.y + 20 : title ? b.y + 34 : up, title ? 23 : 22, title ? GOLD : PALE, title);
+        const float value_room = 290;
+        if (!r.hint.empty()) text(shortened(r.hint, 17, b.w - 40 - (r.options.empty() ? r.press ? 40 : 0 : value_room - 20)), b.x + (title ? 4 : 20), title ? b.y + 44 : down, 17, DIM);
+        if (r.press) { arrow(b.x + b.w - 26, middle, 7, 1, GOLD); if (inside) { const int n = int(i); spots.push_back({b, [n] { focus = n; press(n); }}); } }
+        if (r.options.empty()) continue;
+        const int n = int(i);
+        const float right = b.x + b.w - 14, from = right - value_room + 14, centre = (from + right) / 2;
+        const Box less{from, b.y, 36, b.h}, more{right - 36, b.y, 36, b.h}, all{from + 36, b.y, right - from - 72, b.h};
+        const bool first = (r.slider || r.options.size() > 6) && r.value == 0, last = (r.slider || r.options.size() > 6) && r.value == int(r.options.size()) - 1;
+        arrow(less.x + 18, middle, 7, -1, first ? SDL_Color{70, 84, 106, 255} : GOLD); arrow(more.x + 18, middle, 7, 1, last ? SDL_Color{70, 84, 106, 255} : GOLD);
+        if (r.slider) {
+            const float part = float(r.value) / float(std::max(r.options.size() - 1, size_t(1)));
+            const Box bar{all.x + 6, middle + 9, all.w - 12, 5};
+            shape(bar, 3, {60, 76, 104, 255}); if (part > 0) shape({bar.x, bar.y, bar.w * part, bar.h}, 3, GOLD);
+            shape({bar.x + bar.w * part - 7, bar.y - 4.5f, 14, 14}, 7, PALE);
+            text(r.options[size_t(r.value)], centre, middle - 9, 20, PALE, false, MIDDLE);
+        } else text(r.options[size_t(r.value)], centre, middle, 20, PALE, false, MIDDLE);
+        if (inside) {
+            spots.push_back({less, [n] { focus = n; change(n, -1); }}); spots.push_back({more, [n] { focus = n; change(n, 1); }});
+            if (!r.slider) spots.push_back({all, [n] { focus = n; press(n); }});
+        }
+    }
+    SDL_RenderSetClipRect(renderer, nullptr);
+    if (content > low - TOP) {
+        const float part = (low - TOP) / content, at = scroll / content;
+        shape({w - 14, TOP + at * (low - TOP), 5, part * (low - TOP)}, 3, {222, 180, 112, 150});
+    }
+    text(names[page], left, 52, 36, GOLD, true);
+    if (page == CONTROLLER) {
+        const std::string name = pad_name();
+        text(name.empty() ? say("Nessun controller collegato", "No controller connected") : name, w - 34, 54, 18, name.empty() ? DIM : PALE, false, RIGHT);
+    }
+    // The foot: a message, or what buttons do
+    if (!message.empty()) { float at = h - 46; const auto all = lines(message, 19, room); at -= float(all.size() - 1) * 11; for (const auto &l : all) { text(l, left, at, 19, bad ? RED : PALE); at += 22; } }
+    else {
+        const bool sony = (chosen.pad.labels == PAD_AUTO ? pad_type() : chosen.pad.labels) == PAD_PLAYSTATION, pad = !pad_name().empty();
+        text(pad ? (std::string(sony ? "L1 / R1" : "LB / RB") + say(": pagina     ", ": page     ") + (sony ? say("Croce", "Cross") : "A") + say(": scegli     ", ": choose     ") + (sony ? say("Cerchio", "Circle") : "B") + say(": indietro     ", ": back     ") + (sony ? "Options" : "Menu") + say(": gioca", ": play"))
+                 : say("Frecce: scegli e cambia     Invio: apri     Tab: pagina     Esc: indietro", "Arrows: choose and change     Enter: open     Tab: page     Esc: back"), left, h - 40, 17, DIM);
+    }
+
+    if (popup.open) {
+        veil({0, 0, 0, 150});
+        const float line = 42, most = std::min(float(popup.options.size()) * line, h - 190);
+        const Box b{w / 2 - 230, (h - most - 76) / 2, 460, most + 76}, list{b.x + 12, b.y + 60, b.w - 24, most};
+        shape(b, 14, {20, 32, 54, 255}, {12, 20, 36, 255});
+        text(shortened(popup.title, 23, b.w - 48), b.x + 24, b.y + 32, 23, GOLD);
+        const float whole = float(popup.options.size()) * line;
+        if (popup.scroll > 1e8f) popup.scroll = float(popup.value) * line - most / 2 + line / 2;
+        popup.scroll = std::clamp(popup.scroll, 0.0f, std::max(whole - most, 0.0f));
+        const SDL_Rect inner{int(list.x * scale), int(list.y * scale), int(list.w * scale), int(list.h * scale)};
+        SDL_RenderSetClipRect(renderer, &inner);
+        for (size_t i = 0; i < popup.options.size(); i++) {
+            const Box o{list.x, list.y + float(i) * line - popup.scroll, list.w - 10, line - 4};
+            if (o.y > list.y + list.h || o.y + o.h < list.y) continue;
+            const bool lit = o.has(mx, my) && list.has(mx, my);
+            if (lit || int(i) == popup.value) shape(o, 7, LIT);
+            text(popup.options[i], o.x + 16, o.y + o.h / 2, 21, int(i) == popup.value ? GOLD : PALE);
+            if (list.has(mx, my)) spots.push_back({o, [i] { auto set = popup.set; popup.open = false; set(int(i)); }});
+        }
+        SDL_RenderSetClipRect(renderer, nullptr);
+        if (whole > most) shape({b.x + b.w - 14, list.y + popup.scroll / whole * most, 5, most / whole * most}, 3, {222, 180, 112, 150});
+    }
+    if (working == 2) {
+        veil({0, 0, 0, 170});
+        const Box b{w / 2 - 270, h / 2 - 90, 540, 180};
+        shape(b, 14, {20, 32, 54, 255}, {12, 20, 36, 255});
+        int n; { std::lock_guard<std::mutex> g(lock); n = percent; }
+        text(say("Preparo il gioco", "Preparing the game"), w / 2, b.y + 44, 30, GOLD, true, MIDDLE);
+        text(say("Converto il tuo swkotor.exe. Succede solo la prima volta.", "Your swkotor.exe is being converted, only this first time."), w / 2, b.y + 84, 19, PALE, false, MIDDLE);
+        const Box bar{b.x + 40, b.y + 118, b.w - 80, 12};
+        shape(bar, 6, {50, 64, 90, 255}); if (n) shape({bar.x, bar.y, bar.w * float(n) / 100, bar.h}, 6, GOLD);
+        text(std::to_string(n) + "%", w / 2, b.y + 152, 18, DIM, false, MIDDLE);
+    }
+}
+}
+
+std::string launcher(std::string first) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { note("SDL: %s", SDL_GetError()); return first; }
+    pad_start();
+    folder = first;
+    stbtt_InitFont(&fonts[0].info, font_text, 0); stbtt_InitFont(&fonts[1].info, font_title, 0);
+    picture_load(logo, logo_png, size_t(logo_png_end - logo_png));
+    for (const std::string &place : {user_place(), program_place()}) if (back.bits.empty())
+        if (FILE *f = fopen((place + "reforged/splash.jpg").c_str(), "rb")) {
+            std::vector<u8> all; u8 part[65536];
+            for (size_t n; (n = fread(part, 1, sizeof part, f)) > 0;) all.insert(all.end(), part, part + n);
+            fclose(f);
+            picture_load(back, all.data(), all.size());
+        }
+    SDL_Rect room{0, 0, 1280, 720};
+    SDL_GetDisplayUsableBounds(0, &room);
+    float size = std::max(1.0f, std::min(float(room.w) * 0.62f / 1120, float(room.h) * 0.7f / 700));     // about two thirds of the screen
+    size = std::min({size, float(room.w) / 1120, float(room.h) / 700});
+    window = SDL_CreateWindow("KOTOR Reforged", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, int(1120 * size), int(700 * size), SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    renderer = window ? SDL_CreateRenderer(window, -1, SDL_RENDERER_PRESENTVSYNC) : nullptr;
+    if (window && !renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+    if (!renderer) { note("no launcher: %s", SDL_GetError()); if (window) SDL_DestroyWindow(window); return first; }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetWindowMinimumSize(window, 800, 500);
+    {   // the icon: the middle of the logo
+        picture_size(logo, 250);
+        if (SDL_Surface *all = SDL_CreateRGBSurfaceWithFormatFrom(logo.bits.data(), logo.w, logo.h, 32, logo.w * 4, SDL_PIXELFORMAT_ABGR8888)) {
+            if (SDL_Surface *icon = SDL_CreateRGBSurfaceWithFormat(0, 128, 128, 32, SDL_PIXELFORMAT_ABGR8888)) {
+                SDL_Rect to{0, (128 - 128 * logo.h / logo.w) / 2, 128, 128 * logo.h / logo.w};
+                SDL_BlitScaled(all, nullptr, icon, &to); SDL_SetWindowIcon(window, icon); SDL_FreeSurface(icon);
+            }
+            SDL_FreeSurface(all);
+        }
+    }
+    if (is_game(folder)) settings_open();
+    make_rows();
+    PadState before; Order repeating = UP; u32 again = 0;
+    float mx = -1, my = -1; int still = 0, held = -1;       // held: the slider that the mouse moves
+    while (!leaving && !playing) {
+        SDL_Event e;
+        bool fresh = SDL_WaitEventTimeout(&e, still > 3 ? 33 : 8);
+        still = fresh ? 0 : still + 1;
+        int ww, wh, pw, ph;
+        SDL_GetWindowSize(window, &ww, &wh); SDL_GetRendererOutputSize(renderer, &pw, &ph);
+        for (; fresh; fresh = SDL_PollEvent(&e)) switch (e.type) {
+            case SDL_QUIT: if (working != 2) leaving = true; break;
+            case SDL_KEYDOWN: switch (e.key.keysym.sym) {
+                case SDLK_UP: order(UP); break; case SDLK_DOWN: order(DOWN); break; case SDLK_LEFT: order(TO_LEFT); break; case SDLK_RIGHT: order(TO_RIGHT); break;
+                case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: order(OK); break; case SDLK_ESCAPE: order(BACK); break;
+                case SDLK_TAB: order(e.key.keysym.mod & KMOD_SHIFT ? LAST_PAGE : NEXT_PAGE); break;
+                default: break;
+            } break;
+            case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
+                const bool button = e.type != SDL_MOUSEMOTION, down = e.type == SDL_MOUSEBUTTONDOWN;
+                mx = float(button ? e.button.x : e.motion.x) * float(pw) / float(ww) / scale; my = float(button ? e.button.y : e.motion.y) * float(ph) / float(wh) / scale;
+                keys_used = false;
+                if (button && e.button.button != SDL_BUTTON_LEFT) break;
+                if (button) held = -1;
+                if (down && !popup.open && !working && my >= TOP - 8 && my < float(height) - FOOT)
+                    for (size_t i = 0; i < row_boxes.size() && i < rows.size(); i++)
+                        if (rows[i].slider && row_boxes[i].has(mx, my) && mx > row_boxes[i].x + row_boxes[i].w - 14 - 240 && mx < row_boxes[i].x + row_boxes[i].w - 14 - 36) held = int(i);
+                if (held >= 0 && held < int(rows.size())) {
+                    const Row &r = rows[size_t(held)];
+                    const float right = row_boxes[size_t(held)].x + row_boxes[size_t(held)].w - 14, from = right - 276 + 42, to = right - 42;
+                    r.set(std::clamp(int(std::round((mx - from) / (to - from) * float(r.options.size() - 1))), 0, int(r.options.size()) - 1));
+                    make_rows();
+                } else if (down) {
+                    for (auto i = spots.rbegin(); i != spots.rend(); ++i) if (i->first.has(mx, my)) { auto f = i->second; f(); make_rows(); break; }
+                }
+                break;
+            }
+            case SDL_MOUSEWHEEL: (popup.open ? popup.scroll : scroll) -= float(e.wheel.y) * 60; break;
+            case SDL_RENDER_TARGETS_RESET: case SDL_RENDER_DEVICE_RESET:
+                for (Font &f : fonts) f.made.clear();
+                logo.texture = back.texture = nullptr; logo.made = back.made = 0;
+                break;
+            default: break;
+        }
+        // The controller
+        const PadState now = pad_read();
+        auto went = [&](int b) { return now.button[b] && !before.button[b]; };
+        if (went(PAD_A)) order(OK);
+        if (went(PAD_B)) order(BACK);
+        if (went(PAD_LB)) order(LAST_PAGE);
+        if (went(PAD_RB)) order(NEXT_PAGE);
+        if (went(PAD_START)) order(START);
+        auto way = [](const PadState &s) { return s.button[PAD_UP] || s.left[1] < -0.6f ? UP : s.button[PAD_DOWN] || s.left[1] > 0.6f ? DOWN : s.button[PAD_LEFT] || s.left[0] < -0.6f ? TO_LEFT : s.button[PAD_RIGHT] || s.left[0] > 0.6f ? TO_RIGHT : OK; };
+        const Order w = way(now); const u32 time = SDL_GetTicks();
+        if (w != OK && w != way(before)) { order(w); repeating = w; again = time + 400; }
+        else if (w != OK && w == repeating && i32(time - again) >= 0) { order(w); again = time + 90; }
+        if (now.connected && std::fabs(now.right[1]) > 0.25f) (popup.open ? popup.scroll : scroll) += now.right[1] * 14;
+        before = now;
+
+        work_done();
+        const float fitting = std::min(float(pw) / 1120, float(ph) / 700);
+        if (std::fabs(fitting - scale) > 0.001f) { scale = std::max(fitting, 0.4f); for (Font &f : fonts) { for (auto &g : f.made) if (g.second.texture) SDL_DestroyTexture(g.second.texture); f.made.clear(); } }
+        width = int(float(pw) / scale); height = int(float(ph) / scale);
+        if (keys_used) mx = my = -1;            // until the mouse moves again
+        draw(mx, my);
+        SDL_RenderPresent(renderer);
+    }
+    SDL_DestroyRenderer(renderer); SDL_DestroyWindow(window);
+    SDL_Quit();
+    return playing ? folder : "";
+}

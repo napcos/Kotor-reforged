@@ -1,0 +1,20 @@
+; Files that the launcher carries inside the program
+global logo_png, logo_png_end, font_text, font_text_end, font_title, font_title_end
+%ifidn __OUTPUT_FORMAT__, win64
+section .rdata rdata align=16
+%endif
+%ifidn __OUTPUT_FORMAT__, elf64
+section .rodata
+%endif
+align 16
+logo_png:   incbin "../logo.png"
+logo_png_end:
+align 16
+font_text:  incbin "../third_party/rajdhani/Rajdhani-Medium.ttf"
+font_text_end:
+align 16
+font_title: incbin "../third_party/rajdhani/Rajdhani-SemiBold.ttf"
+font_title_end:
+%ifidn __OUTPUT_FORMAT__, elf64
+section .note.GNU-stack noalloc noexec nowrite progbits
+%endif

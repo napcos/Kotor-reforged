@@ -1,0 +1,22 @@
+// The window before the game: its folder, the picture, the sound, the controller. And the places of our own files.
+#pragma once
+#include <string>
+#include <vector>
+bool italian();                                 // the language of the system
+inline const char *say(const char *it, const char *en) { return italian() ? it : en; }
+
+// Next to the program, or in the folder of the user when that place cannot be written, as in an AppImage
+void places_start();
+const std::string &program_place();             // both end with a slash
+const std::string &user_place();
+std::string find_image();                       // kotor.img; "" when it has to be made
+bool is_game(const std::string &folder);
+std::string find_game();                        // the last one, or where GOG and Steam put it; ""
+void remember_game(const std::string &folder);
+std::string ask_folder();                       // with the dialog of the system; "" when given up
+std::string ask_program();                      // a swkotor.exe
+bool can_ask();
+// Runs a program without a window of its own, and gives each line that it writes
+int run_program(const std::vector<std::string> &words, void (*line)(const std::string &));
+
+std::string launcher(std::string folder);       // the folder to play in, or "" to leave
