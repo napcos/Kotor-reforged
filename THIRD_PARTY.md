@@ -3,6 +3,7 @@
 - `third_party/srw`: SRW, by Roman Pauer. See its README.
 - `runtime/x64`: support macros for the output of SRW, copied unchanged from `SRW-games/Septerra Core/SRW/x64` of the same project and commit. MIT, see the header of each file.
 - `third_party/minimp3`: `minimp3.h` from [minimp3](https://github.com/lieff/minimp3), master branch on 2026-12-30, unchanged. CC0, see the header of the file.
+- FFmpeg 7.1.1, not kept here: `tools/ffmpeg.sh` downloads the source, unchanged, and builds only the reader of Bink movies, which is linked into the program. LGPL 2.1 or later: whoever distributes the program must follow it (text of the license, source of FFmpeg, and the means to link again).
 - `hints/functions.txt`: addresses from `kotor1_0_3.db` of [Kotor Patch Manager](https://github.com/LaneDibello/Kotor-Patch-Manager), under this license:
 
 ```

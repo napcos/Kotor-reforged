@@ -25,8 +25,10 @@ template <class F> static F find(const char *name) {
 // ---- Contexts. The second one of the game shares its textures with the first, as SDL does on creation.
 static std::vector<SDL_GLContext> contexts{nullptr};
 static thread_local u32 current, current_dc;
-static u32 win_wglCreateContext(u32) {
-    SDL_Window *w = sdl_window();
+static SDL_Window *window_of_dc(u32 dc) { SDL_Window *w = dc ? sdl_window_of(dc - 1) : nullptr; return w ? w : sdl_window(); }
+static u32 win_wglCreateContext(u32 dc) {
+    VideoTurn turn;
+    SDL_Window *w = window_of_dc(dc);
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, contexts.size() > 1);
     if (contexts.size() > 1 && !current) SDL_GL_MakeCurrent(w, contexts[1]);
     SDL_GLContext c = SDL_GL_CreateContext(w);
@@ -38,13 +40,15 @@ static u32 win_wglCreateContext(u32) {
 }
 static u32 win_wglDeleteContext(u32 c) {
     if (c >= contexts.size() || !contexts[c]) return 0;
+    VideoTurn turn;
     if (current == c) current = 0;
     SDL_GL_DeleteContext(contexts[c]); contexts[c] = nullptr;
     return 1;
 }
 static u32 win_wglMakeCurrent(u32 dc, u32 c) {
+    VideoTurn turn;
     if (c >= contexts.size()) return 0;
-    if (SDL_GL_MakeCurrent(sdl_window(), contexts[c])) { note("wglMakeCurrent: %s", SDL_GetError()); return 0; }
+    if (SDL_GL_MakeCurrent(window_of_dc(dc), contexts[c])) { note("wglMakeCurrent: %s", SDL_GetError()); return 0; }
     current = c; current_dc = c ? dc : 0;
     return 1;
 }

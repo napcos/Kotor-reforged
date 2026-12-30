@@ -1,5 +1,6 @@
 // Sound: the functions of the Miles Sound System that the game uses, on top of SDL.
 // Effects are held decoded; music and voices in MP3 are decoded while they play.
+#include "audio.hpp"
 #include "files.hpp"
 #include <SDL.h>
 #include <algorithm>
@@ -153,6 +154,7 @@ struct Voice {
     std::unique_ptr<Mp3> mp3;
     int status = DONE, loops = 1;           // loops 0: for ever
     bool spatial = false;
+    bool feed = false;                      // the sound of a movie: more may come
     double place = 0;                       // in frames of sound.pcm
     int rate = 0;                           // 0: that of the sound
     float left = 1, right = 1;
@@ -204,7 +206,8 @@ void mix(Voice &v, float *out, int count) {
             while (long(s.pcm.size()) / s.channels <= long(v.place) + 3 && v.mp3->next(s)) {}
             frames = long(s.pcm.size()) / s.channels; at = long(v.place);
         }
-        if (at >= frames) {
+        if (v.feed && !frames) { v.place += double(s.rate) / RATE; continue; }
+        if (at >= frames && !v.feed) {
             if (!frames && !v.mp3) { v.status = DONE; break; }
             if (v.loops == 1) { v.status = DONE; break; }
             if (v.loops > 1) v.loops--;
@@ -416,6 +419,25 @@ static void ail_set_stream_volume_pan(u32 h, float n, float pan) {
     ail_set_volume_levels(h, n * std::min(1.f, 2 * (1 - pan)), n * std::min(1.f, 2 * pan));
 }
 static void ail_set_stream_reverb_levels(u32, float, float) {}
+
+u32 feed_open(int channels, int rate) {
+    if (!device || channels < 1 || channels > 2 || rate < 1) return 0;
+    auto v = std::make_unique<Voice>();
+    v->feed = true; v->sound.channels = channels; v->sound.rate = rate; v->status = STOPPED;
+    return voice_new(std::move(v));
+}
+void feed_push(u32 h, const float *samples, size_t frames) {
+    with(h, [&](Voice &v) {
+        auto &pcm = v.sound.pcm;
+        const size_t channels = size_t(v.sound.channels), heard = std::min(pcm.size() / channels, size_t(std::max(v.place - 1, 0.)));
+        pcm.erase(pcm.begin(), pcm.begin() + std::ptrdiff_t(heard * channels));
+        v.place -= double(heard);
+        for (size_t i = 0; i < frames * channels; i++) pcm.push_back(i16(std::lrint(std::clamp(samples[i], -1.f, 1.f) * 32767)));
+    });
+}
+void feed_play(u32 h, bool on) { with(h, [&](Voice &v) { v.status = on ? PLAYING : STOPPED; }); }
+void feed_volume(u32 h, float volume) { ail_set_volume_levels(h, volume, volume); }
+void feed_close(u32 h) { voice_free(h); }
 
 #define AIL(name, bytes) Import{"_AIL_" #name "@" #bytes, stdcall<ail_##name>}
 #define AS(name, bytes, function) Import{"_AIL_" #name "@" #bytes, stdcall<function>}

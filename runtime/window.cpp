@@ -8,23 +8,28 @@
 #include <vector>
 
 struct Message { u32 window, message, wparam, lparam, time; i32 x, y; };
+struct Queued { Message m; u32 thread; };      // each thread gets the messages of the windows it made
 struct Rect { i32 left, top, right, bottom; };
 struct Point { i32 x, y; };
 
 namespace {
-struct Window { SDL_Window *sdl = nullptr; u32 procedure = 0, style = 0, ex_style = 0, user = 0; Rect place{}; std::string title; bool shown = false, active = false; };
+struct Window { SDL_Window *sdl = nullptr; u32 thread = 0, procedure = 0, style = 0, ex_style = 0, user = 0; Rect place{}; std::string title; bool shown = false, active = false; };
 std::map<std::string, u32> classes;
 std::map<u32, Window> windows;
 u32 next_window = 0x10010, main_window;
 std::recursive_mutex lock;
-std::deque<Message> queue;
+#ifndef _WIN32
+std::recursive_mutex video;
+#endif
+std::deque<Queued> queue;
 i32 mouse_x, mouse_y;
 int cursor_count, mode_width, mode_height;
+u32 focus_lost;                         // when; 0: not lost
 u32 cursor = 0x10003;
 
-Window *find(u32 h) { auto i = windows.find(h); return i == windows.end() ? nullptr : &i->second; }
+Window *find(u32 h) { std::lock_guard<std::recursive_mutex> g(lock); auto i = windows.find(h); return i == windows.end() ? nullptr : &i->second; }
 u32 send(u32 h, u32 message, u32 w, u32 l) { Window *p = find(h); return p && p->procedure ? u32(call(p->procedure, h, message, w, l)) : 0; }
-void post(u32 h, u32 message, u32 w = 0, u32 l = 0) { std::lock_guard<std::recursive_mutex> g(lock); queue.push_back({h, message, w, l, SDL_GetTicks(), mouse_x, mouse_y}); }
+void post(u32 h, u32 message, u32 w = 0, u32 l = 0) { std::lock_guard<std::recursive_mutex> g(lock); Window *p = find(h); queue.push_back({{h, message, w, l, SDL_GetTicks(), mouse_x, mouse_y}, p ? p->thread : guest->id}); }
 u32 xy(i32 x, i32 y) { return u32(x & 0xffff) | u32(y) << 16; }
 
 // ---- Keys: SDL scan code to DirectInput code and to the Windows virtual key
@@ -71,6 +76,14 @@ void record(bool mouse, u32 offset, u32 value) {
 u32 mouse_buttons() { return (button_state[0] ? 1 : 0) | (button_state[1] ? 2 : 0) | (button_state[2] ? 0x10 : 0); }
 }
 
+#ifdef _WIN32
+VideoTurn::VideoTurn() {}
+VideoTurn::~VideoTurn() {}
+#else
+VideoTurn::VideoTurn() { video.lock(); }        // always taken before `lock`
+VideoTurn::~VideoTurn() { video.unlock(); }
+#endif
+
 SDL_Window *sdl_window() {
     std::lock_guard<std::recursive_mutex> g(lock);
     if (Window *w = find(main_window)) return w->sdl;
@@ -78,7 +91,27 @@ SDL_Window *sdl_window() {
     return nullptr;
 }
 
+SDL_Window *sdl_window_of(u32 h) { std::lock_guard<std::recursive_mutex> g(lock); Window *w = find(h); return w ? w->sdl : nullptr; }
+
+void grow_to_game(u32 h) {
+    VideoTurn turn;
+    std::lock_guard<std::recursive_mutex> g(lock);
+    Window *movie = find(h);
+    if (!movie) return;
+    int w, high, now_w, now_h;
+    SDL_GetWindowSize(movie->sdl, &now_w, &now_h);
+    for (auto &[other, game] : windows) {
+        if (other == h || !game.shown) continue;
+        SDL_GetWindowSize(game.sdl, &w, &high);
+        if (w < now_w || high < now_h || (w == now_w && high == now_h)) continue;
+        now_w = w; now_h = high;
+        SDL_SetWindowSize(movie->sdl, w, high);
+        SDL_SetWindowPosition(movie->sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
+}
+
 void input_poll() {
+    VideoTurn turn;
     std::lock_guard<std::recursive_mutex> g(lock);
     SDL_Event e;
     while (SDL_PollEvent(&e)) switch (e.type) {
@@ -87,14 +120,10 @@ void input_poll() {
         {   // only a real change of the window in use: the game also opens and closes windows itself
             Window *w = find(main_window);
             if (!w || !w->shown || e.window.windowID != SDL_GetWindowID(w->sdl)) break;
-            bool gained = e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED;
-            if ((!gained && e.window.event != SDL_WINDOWEVENT_FOCUS_LOST) || w->active == gained) break;
-            w->active = gained;
-            if (gained) { post(main_window, 0x1c, 1); post(main_window, 0x06, 1); post(main_window, 0x07); }
-            else {
-                for (int i = 0; i < 256; i++) if (key_state[i]) { key_state[i] = 0; record(false, u32(i), 0); }
-                post(main_window, 0x08); post(main_window, 0x06, 0); post(main_window, 0x1c, 0);
-            }
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST && w->active && !focus_lost) focus_lost = SDL_GetTicks() | 1;
+            if (e.window.event != SDL_WINDOWEVENT_FOCUS_GAINED) break;
+            focus_lost = 0;
+            if (!w->active) { w->active = true; post(main_window, 0x1c, 1); post(main_window, 0x06, 1); post(main_window, 0x07); }
             break;
         }
         case SDL_KEYDOWN: case SDL_KEYUP: {
@@ -133,6 +162,16 @@ void input_poll() {
             post(main_window, 0x20a, u32(e.wheel.y * 120) << 16 | mouse_buttons(), xy(mouse_x, mouse_y));
             break;
     }
+    // The game stops a movie when another program comes to the front, not when it changes between its own windows
+    if (focus_lost && SDL_GetTicks() - focus_lost > 250) {
+        focus_lost = 0;
+        Window *w = find(main_window);
+        if (w && w->active && !SDL_GetKeyboardFocus()) {
+            w->active = false;
+            for (int i = 0; i < 256; i++) if (key_state[i]) { key_state[i] = 0; record(false, u32(i), 0); }
+            post(main_window, 0x08); post(main_window, 0x06, 0); post(main_window, 0x1c, 0);
+        }
+    }
 }
 
 // ---- Windows
@@ -145,15 +184,22 @@ static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 s
     if (h == i32(0x80000000)) h = 480;
     if (x == i32(0x80000000)) x = y = 0;
     note("window %s: %dx%d, style %x", title ? title : "", w, h, style);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24); SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
     Window n;
-    n.sdl = SDL_CreateWindow(title ? title : "", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    {
+        VideoTurn turn;
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24); SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+        n.sdl = SDL_CreateWindow(title ? title : "", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    }
     if (!n.sdl) stop("cannot open a window: %s", SDL_GetError());
-    n.procedure = classes[cls]; n.style = style; n.ex_style = ex; n.place = {x, y, x + w, y + h}; n.title = title ? title : "";
-    u32 id = next_window += 4;
-    windows[id] = n;
-    main_window = id;                   // the last one is the one for the game
+    n.thread = guest->id; n.procedure = classes[cls]; n.style = style; n.ex_style = ex; n.place = {x, y, x + w, y + h}; n.title = title ? title : "";
+    u32 id;
+    {
+        std::lock_guard<std::recursive_mutex> g(lock);
+        id = next_window += 4;
+        windows[id] = n;
+        main_window = id;               // the last one is the one for the game
+    }
     u32 create = guest_alloc(48);
     u32 v[12] = {parameter, instance, menu, parent, u32(h), u32(w), u32(y), u32(x), style, low(title), low(cls), ex};
     std::memcpy(at(create), v, sizeof v);
@@ -161,16 +207,18 @@ static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 s
     u32 bad = send(id, 0x01, 0, create);
     guest_free(create);
     if (bad == 0xffffffff) return 0;
-    if (style & 0x10000000) { SDL_ShowWindow(n.sdl); windows[id].shown = windows[id].active = true; send(id, 0x1c, 1, 0); send(id, 0x06, 1, 0); send(id, 0x07, 0, 0); }
+    if (style & 0x10000000) { { VideoTurn turn; SDL_ShowWindow(n.sdl); } Window *p = find(id); p->shown = p->active = true; send(id, 0x1c, 1, 0); send(id, 0x06, 1, 0); send(id, 0x07, 0, 0); }
     return id;
 }
 static u32 win_DestroyWindow(u32 h) {
     Window *w = find(h);
     if (!w) return 0;
     send(h, 0x02, 0, 0);
+    VideoTurn turn;
+    std::lock_guard<std::recursive_mutex> g(lock);
     SDL_DestroyWindow(w->sdl);
     windows.erase(h);
-    { std::lock_guard<std::recursive_mutex> g(lock); queue.erase(std::remove_if(queue.begin(), queue.end(), [&](const Message &m) { return m.window == h; }), queue.end()); }
+    queue.erase(std::remove_if(queue.begin(), queue.end(), [&](const Queued &q) { return q.m.window == h; }), queue.end());
     if (main_window == h) main_window = windows.empty() ? 0 : windows.rbegin()->first;
     return 1;
 }
@@ -183,7 +231,7 @@ static u32 win_ShowWindow(u32 h, i32 how) {
     if (!w) return 0;
     bool was = w->shown;
     w->shown = how != 0;
-    if (how) SDL_ShowWindow(w->sdl); else SDL_HideWindow(w->sdl);
+    { VideoTurn turn; if (how) SDL_ShowWindow(w->sdl); else SDL_HideWindow(w->sdl); }
     if (how && !was) { w->active = true; send(h, 0x1c, 1, 0); send(h, 0x06, 1, 0); send(h, 0x07, 0, 0); }
     return was;
 }
@@ -193,8 +241,11 @@ static void resize(u32 h, i32 x, i32 y, i32 cx, i32 cy, bool move, bool size) {
     if (move) { cx += 0; w->place = {x, y, x + w->place.right - w->place.left, y + w->place.bottom - w->place.top}; }
     if (size && cx > 0 && cy > 0) {
         w->place.right = w->place.left + cx; w->place.bottom = w->place.top + cy;
-        SDL_SetWindowSize(w->sdl, cx, cy);
-        SDL_SetWindowPosition(w->sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        {
+            VideoTurn turn;
+            SDL_SetWindowSize(w->sdl, cx, cy);
+            SDL_SetWindowPosition(w->sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        }
         send(h, 0x05, 0, xy(cx, cy));
     }
 }
@@ -205,7 +256,7 @@ static u32 win_SetWindowPos(u32 h, u32, i32 x, i32 y, i32 cx, i32 cy, u32 flags)
     return 1;
 }
 static u32 win_MoveWindow(u32 h, i32 x, i32 y, i32 cx, i32 cy, u32) { resize(h, x, y, cx, cy, true, true); return 1; }
-static u32 win_SetWindowTextA(u32 h, const char *t) { Window *w = find(h); if (!w) return 0; w->title = t; SDL_SetWindowTitle(w->sdl, t); return 1; }
+static u32 win_SetWindowTextA(u32 h, const char *t) { Window *w = find(h); if (!w) return 0; w->title = t; VideoTurn turn; SDL_SetWindowTitle(w->sdl, t); return 1; }
 static u32 win_SetWindowLongA(u32 h, i32 index, u32 value) {
     Window *w = find(h);
     if (!w) return 0;
@@ -239,7 +290,7 @@ static u32 fetch(Message *m, u32 first, u32 last, u32 flags) {
     input_poll();
     std::lock_guard<std::recursive_mutex> g(lock);
     for (auto i = queue.begin(); i != queue.end(); ++i)
-        if ((!first && !last) || (i->message >= first && i->message <= last) || i->message == 0x12) { *m = *i; if (flags & 1) queue.erase(i); return 1; }
+        if (i->thread == guest->id && ((!first && !last) || (i->m.message >= first && i->m.message <= last) || i->m.message == 0x12)) { *m = i->m; if (flags & 1) queue.erase(i); return 1; }
     return 0;
 }
 static u32 win_PeekMessageA(Message *m, u32, u32 first, u32 last, u32 flags) { return fetch(m, first, last, flags); }
@@ -287,12 +338,13 @@ static u32 win_ChangeDisplaySettingsA(const u8 *m, u32) {
     return 0;
 }
 static u32 win_SystemParametersInfoA(u32 what, u32, u32 *p, u32) { if (what == 0x10 && p) *p = 0; return 1; }
-static u32 win_ShowCursor(u32 show) { cursor_count += show ? 1 : -1; SDL_ShowCursor(cursor_count >= 0); return u32(cursor_count); }
+static u32 win_ShowCursor(u32 show) { VideoTurn turn; cursor_count += show ? 1 : -1; SDL_ShowCursor(cursor_count >= 0); return u32(cursor_count); }
 static u32 win_SetCursor(u32 c) { std::swap(c, cursor); return c; }
 static u32 win_LoadCursorA(u32, u32) { return 0x10003; }
 static u32 win_LoadIconA(u32, u32) { return 0x10005; }
 static u32 win_DestroyCursor(u32) { return 1; }
 static u32 win_SetCursorPos(i32 x, i32 y) {
+    VideoTurn turn;
     std::lock_guard<std::recursive_mutex> g(lock);
     if (Window *w = find(main_window)) { mouse_x = x - w->place.left; mouse_y = y - w->place.top; SDL_WarpMouseInWindow(w->sdl, mouse_x, mouse_y); }
     return 1;
@@ -316,7 +368,7 @@ static u32 win_DescribePixelFormat(u32, i32, u32 size, u8 *p) {
     return 1;
 }
 static u32 win_SwapBuffers(u32 dc) { if (Window *w = find(dc - 1)) SDL_GL_SwapWindow(w->sdl); return 1; }
-static u32 win_SetDeviceGammaRamp(u32, const u16 *ramp) { Window *w = find(main_window); if (w) SDL_SetWindowGammaRamp(w->sdl, ramp, ramp + 256, ramp + 512); return 1; }
+static u32 win_SetDeviceGammaRamp(u32, const u16 *ramp) { VideoTurn turn; Window *w = find(main_window); if (w) SDL_SetWindowGammaRamp(w->sdl, ramp, ramp + 256, ramp + 512); return 1; }
 
 static u32 win_ImmGetContext(u32) { return 0; }
 static u32 win_ImmReleaseContext(u32, u32) { return 1; }
