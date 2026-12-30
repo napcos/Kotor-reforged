@@ -475,15 +475,17 @@ static void draw(Context &x, const Shaders &h, const Input *in, VkPrimitiveTopol
     if (p != bound.pipeline) { vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p); bound.pipeline = p; }
     if (bound.height != target->height || std::memcmp(bound.viewport, s.viewport, sizeof s.viewport)) {
         const i32 *v = s.viewport;
-        VkViewport w{float(v[0]), float(i32(target->height) - v[1]), float(std::max(v[2], 1)), -float(std::max(v[3], 1)), 0, 1};
-        vkCmdSetViewport(c, 0, 1, &w);
-        i32 x0 = std::clamp(v[0], 0, i32(target->width)), x1 = std::clamp(v[0] + v[2], 0, i32(target->width));
-        i32 y0 = std::clamp(i32(target->height) - v[1] - v[3], 0, i32(target->height)), y1 = std::clamp(i32(target->height) - v[1], 0, i32(target->height));
+        const float x = float(v[0]) * target->scale_x, y = float(target->height) - float(v[1]) * target->scale_y;
+        const float w = float(std::max(v[2], 1)) * target->scale_x, high = float(std::max(v[3], 1)) * target->scale_y;
+        VkViewport n{x, y, w, -high, 0, 1};
+        vkCmdSetViewport(c, 0, 1, &n);
+        const i32 x0 = std::clamp(i32(x + 0.5f), 0, i32(target->width)), x1 = std::clamp(i32(x + w + 0.5f), x0, i32(target->width));
+        const i32 y0 = std::clamp(i32(y - high + 0.5f), 0, i32(target->height)), y1 = std::clamp(i32(y + 0.5f), y0, i32(target->height));
         VkRect2D r{{x0, y0}, {u32(x1 - x0), u32(y1 - y0)}};
         vkCmdSetScissor(c, 0, 1, &r);
         std::memcpy(bound.viewport, v, sizeof bound.viewport); bound.height = target->height;
     }
-    if (bound.line != s.line) { vkCmdSetLineWidth(c, gpu.features.wideLines ? s.line : 1); bound.line = s.line; }
+    if (const float line = gpu.features.wideLines ? std::clamp(s.line * target->scale_y, 1.0f, gpu.properties.limits.lineWidthRange[1]) : 1; bound.line != line) { vkCmdSetLineWidth(c, line); bound.line = line; }
     for (int i = 0; i < 2; i++) {
         const StencilFace &f = i ? back : front;
         VkStencilFaceFlags face = i ? VK_STENCIL_FACE_BACK_BIT : VK_STENCIL_FACE_FRONT_BIT;
@@ -584,9 +586,7 @@ static void draw_arrays(Context &x, u32 mode, u32 low_index, u32 high_index, con
         draw(x, h, in, t, &s, VK_INDEX_TYPE_UINT32, count, 0);
     }
 }
-static void draw_vertices(Context &x, u32 mode, const std::vector<Vertex> &v) {     // glBegin .. glEnd
-    Shaders h;
-    if (v.empty() || !ready(x, h)) return;
+static void put_vertices(Context &x, u32 mode, const std::vector<Vertex> &v, const Shaders &h) {
     static const int part[SLOTS] = {0, -1, 1, 2, -1, -1, -1, -1, 3, 4, 5, 6, -1, -1, -1, -1};
     Slice s = stream(u32(v.size() * sizeof(Vertex)), 16);
     std::memcpy(s.p, v.data(), v.size() * sizeof(Vertex));
@@ -603,6 +603,48 @@ static void draw_vertices(Context &x, u32 mode, const std::vector<Vertex> &v) { 
     Slice n = stream(u32(made.size() * 4), 16);
     std::memcpy(n.p, made.data(), made.size() * 4);
     draw(x, h, in, t, &n, VK_INDEX_TYPE_UINT32, u32(made.size()), 0);
+}
+// The pictures behind the menus are made for 4:3. On a wider screen the picture keeps its shape in the middle,
+// and what is near its sides goes on, turned as in a mirror, to the sides of the screen.
+static bool widen(const Context &x, const std::vector<Vertex> &v, const Texture *t, std::vector<Vertex> &out) {
+    if (v.size() != 4 || !t || t->level[0][0].data.empty() || !x.window) return false;
+    const Target &s = *target_of(x.window);
+    const float middle = float(s.game_height) * 4 / 3 / float(s.game_width);     // how much of the width 4:3 takes
+    if (middle > 0.98f) return false;
+    const i32 *w = x.s.viewport;            // the whole screen, or a panel as high as the screen in its middle: the main menu
+    if (w[1] || w[3] != i32(s.game_height)) return false;
+    if (w[0] || w[2] != i32(s.game_width)) if (std::abs(w[2] * 3 - w[3] * 4) > 6 || std::abs(w[0] * 2 + w[2] - i32(s.game_width)) > 2) return false;
+    const Matrix m = x.projection.back() * x.modelview.back();
+    if (m.m[3] || m.m[7] || m.m[11]) return false;                               // seen in perspective
+    int left = 0;
+    for (const Vertex &p : v) {
+        const float a = m.m[0] * p.v[0][0] + m.m[4] * p.v[0][1] + m.m[8] * p.v[0][2] + m.m[12], b = m.m[1] * p.v[0][0] + m.m[5] * p.v[0][1] + m.m[9] * p.v[0][2] + m.m[13];
+        if (std::abs(std::abs(a) - 1) > 0.004f || std::abs(std::abs(b) - 1) > 0.004f || std::abs(p.v[3][0] - (a > 0)) > 0.004f) return false;
+        left += a < 0;
+    }
+    if (left != 2) return false;
+    float low_x = v[0].v[0][0], high_x = low_x;
+    for (const Vertex &p : v) { low_x = std::min(low_x, p.v[0][0]); high_x = std::max(high_x, p.v[0][0]); }
+    const float side = (1 - middle) / 2, shown = std::min(side / middle, 0.09f);      // no more, or parts of the picture are seen twice
+    const float place[4] = {0, side, 1 - side, 1}, picture[4][2] = {{shown, 0}, {0, 1}, {1, 1 - shown}, {}};
+    for (int q = 0; q < 3; q++) for (Vertex p : v) {
+        const int right = p.v[3][0] > 0.5f;
+        p.v[0][0] = low_x + (high_x - low_x) * place[q + right]; p.v[3][0] = picture[q][right];
+        out.push_back(p);
+    }
+    return true;
+}
+static void draw_vertices(Context &x, u32 mode, const std::vector<Vertex> &given) {     // glBegin .. glEnd
+    Shaders h;
+    if (given.empty() || !ready(x, h)) return;
+    std::vector<Vertex> wide;
+    if (mode == GL_QUADS && !x.s.on.vertex_program && widen(x, given, h.used[0], wide)) {
+        i32 old[4];
+        std::memcpy(old, x.s.viewport, sizeof old);
+        x.s.viewport[0] = 0; x.s.viewport[2] = i32(target_of(x.window)->game_width);
+        put_vertices(x, mode, wide, h);
+        std::memcpy(x.s.viewport, old, sizeof old);
+    } else put_vertices(x, mode, given, h);
 }
 
 // ---- Contexts
@@ -640,7 +682,7 @@ static u32 win_wglMakeCurrent(u32 dc, u32 c) {
     now = c ? contexts[c - 1].get() : nullptr; now_id = c; now_dc = c ? dc : 0;
     if (!now) return 1;
     now->window = window_of_dc(dc);
-    if (!now->s.viewport[2] && now->window) { now->s.viewport[2] = i32(target_of(now->window)->width); now->s.viewport[3] = i32(target_of(now->window)->height); }
+    if (!now->s.viewport[2] && now->window) { now->s.viewport[2] = i32(target_of(now->window)->game_width); now->s.viewport[3] = i32(target_of(now->window)->game_height); }
     return 1;
 }
 static u32 win_wglShareLists(u32, u32) { return 1; }
@@ -1098,16 +1140,18 @@ static void copy_screen(u32 target, u32 n, i32 tx, i32 ty, i32 x, i32 y, i32 w, 
     // Only what is on the screen
     if (x < 0) { tx -= x; w += x; x = 0; }
     if (y < 0) { ty -= y; h += y; y = 0; }
-    w = std::min({w, i32(s.width) - x, i32(t.image.width >> n) - tx}); h = std::min({h, i32(s.height) - y, i32(t.image.height >> n) - ty});
+    w = std::min({w, i32(s.game_width) - x, i32(t.image.width >> n) - tx}); h = std::min({h, i32(s.game_height) - y, i32(t.image.height >> n) - ty});
     if (w <= 0 || h <= 0) return;
     VkCommandBuffer b = commands();
     barrier(b, s.color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     barrier(b, t.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, n, 1);
     VkImageBlit r{};        // the first row of OpenGL is the lowest
     r.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, n, face_of(target), 1};
-    r.srcOffsets[0] = {x, i32(s.height) - y, 0}; r.srcOffsets[1] = {x + w, i32(s.height) - y - h, 1};
+    auto real_x = [&](i32 v) { return std::min(i32(float(v) * s.scale_x + 0.5f), i32(s.width)); };
+    auto real_y = [&](i32 v) { return std::max(i32(s.height) - i32(float(v) * s.scale_y + 0.5f), 0); };
+    r.srcOffsets[0] = {real_x(x), real_y(y), 0}; r.srcOffsets[1] = {real_x(x + w), real_y(y + h), 1};
     r.dstOffsets[0] = {tx, ty, 0}; r.dstOffsets[1] = {tx + w, ty + h, 1};
-    vkCmdBlitImage(b, s.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r, VK_FILTER_NEAREST);
+    vkCmdBlitImage(b, s.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r, s.width == s.game_width ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
     barrier(b, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, n, 1);
     barrier(b, s.color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     t.level[face_of(target)][n].data.clear();
@@ -1144,7 +1188,7 @@ static void win_glClear(u32 what) {
     const bool *m = s.color.mask;
     const bool all = m[0] && m[1] && m[2] && m[3];
     if (what & GL_COLOR_BUFFER_BIT && all) { a[n] = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {}}; std::memcpy(a[n++].clearValue.color.float32, s.color.clear, 16); }
-    VkImageAspectFlags d = (what & GL_DEPTH_BUFFER_BIT && s.depth.write ? VK_IMAGE_ASPECT_DEPTH_BIT : 0u) | (what & GL_STENCIL_BUFFER_BIT && s.stencil.face[0].write & 255 ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
+    VkImageAspectFlags d = (what & GL_DEPTH_BUFFER_BIT && s.depth.write ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : 0u) | (what & GL_STENCIL_BUFFER_BIT && s.stencil.face[0].write & 255 ? VkImageAspectFlags(VK_IMAGE_ASPECT_STENCIL_BIT) : 0u);
     if (d) { a[n] = {d, 0, {}}; a[n++].clearValue.depthStencil = {s.depth.clear, s.stencil.clear & 255}; }
     VkClearRect r{{{0, 0}, {t.width, t.height}}, 0, 1};
     if (n) vkCmdClearAttachments(drawing(t), n, a, 1, &r);
@@ -1152,7 +1196,7 @@ static void win_glClear(u32 what) {
         const State old = x.s;
         x.s.on = Enables();
         x.s.polygon = PolygonState();
-        x.s.viewport[0] = x.s.viewport[1] = 0; x.s.viewport[2] = i32(t.width); x.s.viewport[3] = i32(t.height);
+        x.s.viewport[0] = x.s.viewport[1] = 0; x.s.viewport[2] = i32(t.game_width); x.s.viewport[3] = i32(t.game_height);
         x.modelview.emplace_back(); x.projection.emplace_back(); x.changed = true;
         std::vector<Vertex> v(4);
         for (int i = 0; i < 4; i++) { v[i] = {}; v[i].v[0][0] = i == 1 || i == 2 ? 1.0f : -1.0f; v[i].v[0][1] = i >= 2 ? 1.0f : -1.0f; v[i].v[0][3] = 1; std::memcpy(v[i].v[2], s.color.clear, 16); }
@@ -1168,19 +1212,28 @@ static void win_glReadPixels(i32 x, i32 y, i32 w, i32 h, u32 format, u32 type, u
     if (!parts || type != GL_UNSIGNED_BYTE) { note("glReadPixels of %x %x is not made", format, type); return; }
     Target &t = *target_of(c.window);
     const u32 row = (u32(w) * parts + pack_align - 1) / pack_align * pack_align;
-    Slice s = stream(t.width * t.height * 4, 16);
+    const u32 width = t.game_width, height = t.game_height;
+    Slice s = stream(width * height * 4, 16);
+    Image small = image_create(width, height, 1, false, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     VkCommandBuffer b = commands();
     barrier(b, t.color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    VkBufferImageCopy r{s.offset, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {t.width, t.height, 1}};
-    vkCmdCopyImageToBuffer(b, t.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.buffer, 1, &r);
+    barrier(b, small, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageBlit z{};
+    z.srcSubresource = z.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    z.srcOffsets[1] = {i32(t.width), i32(t.height), 1}; z.dstOffsets[1] = {i32(width), i32(height), 1};
+    vkCmdBlitImage(b, t.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, small.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &z, width == t.width ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    barrier(b, small, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkBufferImageCopy r{s.offset, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {width, height, 1}};
+    vkCmdCopyImageToBuffer(b, small.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.buffer, 1, &r);
     barrier(b, t.color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    image_drop(small);
     flush(true);
     const u8 *p = static_cast<const u8 *>(s.p);
     const bool turn_colors = format == GL_BGR || format == GL_BGRA;
     for (i32 j = 0; j < h; j++) for (i32 i = 0; i < w; i++) {
-        const i32 sx = x + i, sy = i32(t.height) - 1 - (y + j);
-        if (sx < 0 || sy < 0 || sx >= i32(t.width) || sy >= i32(t.height)) continue;
-        const u8 *from = p + (u32(sy) * t.width + u32(sx)) * 4; u8 *to = out + u32(j) * row + u32(i) * parts;
+        const i32 sx = x + i, sy = i32(height) - 1 - (y + j);
+        if (sx < 0 || sy < 0 || sx >= i32(width) || sy >= i32(height)) continue;
+        const u8 *from = p + (u32(sy) * width + u32(sx)) * 4; u8 *to = out + u32(j) * row + u32(i) * parts;
         to[0] = from[turn_colors ? 2 : 0]; to[1] = from[1]; to[2] = from[turn_colors ? 0 : 2]; if (parts == 4) to[3] = from[3];
     }
 }

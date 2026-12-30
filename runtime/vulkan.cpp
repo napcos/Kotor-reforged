@@ -331,16 +331,18 @@ Target *target_of(SDL_Window *w) {
     Target &t = i->second;
     int width, height;
     SDL_Vulkan_GetDrawableSize(w, &width, &height);
-    u32 x = u32(std::max(width, 1)), y = u32(std::max(height, 1));
+    const Fit f = fit(w, std::max(width, 1), std::max(height, 1));
+    const u32 x = u32(f.width), y = u32(f.height);
+    t.game_width = u32(f.game_width); t.game_height = u32(f.game_height); t.scale_x = float(x) / f.game_width; t.scale_y = float(y) / f.game_height;
     if (x == t.width && y == t.height) return &t;
     drop_pictures(t);
-    note("drawing at %ux%u", x, y);
+    note("drawing at %ux%u for %dx%d", x, y, f.game_width, f.game_height);
     t.width = x; t.height = y; t.old = true;
     t.color = image_create(x, y, 1, false, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     t.depth = image_create(x, y, 1, false, gpu.depth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
     VkImageView views[] = {t.color.view, t.depth.view};
-    VkFramebufferCreateInfo f{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, nullptr, 0, gpu.pass, 2, views, x, y, 1};
-    check(vkCreateFramebuffer(gpu.device, &f, nullptr, &t.buffer), "vkCreateFramebuffer");
+    VkFramebufferCreateInfo n{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, nullptr, 0, gpu.pass, 2, views, x, y, 1};
+    check(vkCreateFramebuffer(gpu.device, &n, nullptr, &t.buffer), "vkCreateFramebuffer");
     VkCommandBuffer c = commands();
     barrier(c, t.color, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     barrier(c, t.depth, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -408,8 +410,17 @@ void present(Target &t, int interval) {
     barrier(c, t.images[i], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1);
     VkImageBlit b{};
     b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    b.srcOffsets[1] = {i32(t.width), i32(t.height), 1}; b.dstOffsets[1] = {i32(t.extent.width), i32(t.extent.height), 1};
-    bool same = t.width == t.extent.width && t.height == t.extent.height;
+    b.srcOffsets[1] = {i32(t.width), i32(t.height), 1}; 
+    const double scale = std::min(double(t.extent.width) / t.width, double(t.extent.height) / t.height);
+    const i32 w = std::clamp(i32(t.width * scale + 0.5), 1, i32(t.extent.width)), h = std::clamp(i32(t.height * scale + 0.5), 1, i32(t.extent.height));
+    b.dstOffsets[0] = {(i32(t.extent.width) - w) / 2, (i32(t.extent.height) - h) / 2, 0}; b.dstOffsets[1] = {b.dstOffsets[0].x + w, b.dstOffsets[0].y + h, 1};
+    const bool same = w == i32(t.width) && h == i32(t.height);
+    if (w != i32(t.extent.width) || h != i32(t.extent.height)) {        // black around a picture of another shape
+        VkClearColorValue black = {{0, 0, 0, 1}};
+        VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(c, t.images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
+        barrier(c, t.images[i], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1);
+    }
     vkCmdBlitImage(c, t.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
     barrier(c, t.images[i], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0, 1);
     barrier(c, t.color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);

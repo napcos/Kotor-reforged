@@ -222,14 +222,15 @@ void thread_start(u32 stack_size) {
 }
 void thread_end() { pages_free(guest->stack_low); delete guest; guest = nullptr; tls_set(nullptr); }
 
-u64 call_words(u32 function, const u32 *words, int count) {
+u64 call_words(u32 function, const u32 *words, int count) { return call_words(function, words, count, count ? words[0] : 0); }
+u64 call_words(u32 function, const u32 *words, int count, u32 self) {
     Guest *g = guest;
     Guest saved = *g;
     u32 sp = (g->esp - 64) & ~15u;
     g->new_frame = sp;
     for (int i = count; i-- > 0;) *at<u32>(sp -= 4) = words[i];
     *at<u32>(sp -= 4) = BACK;
-    g->esp = sp; g->eip = function; g->ecx = count ? words[0] : 0;
+    g->esp = sp; g->eip = function; g->ecx = self;
     guest_enter(g);
     u64 result = u64(g->edx) << 32 | g->eax;
     u64 host = g->host_sp; u32 frame = g->frame_esp, seh = saved.seh, error = g->error;

@@ -48,7 +48,8 @@ struct Target {                                 // what the game draws on, for e
     SDL_Window *window; VkSurfaceKHR surface; VkSwapchainKHR chain = nullptr;
     std::vector<VkImage> images; std::vector<VkSemaphore> done;
     VkExtent2D extent; int interval = 1; bool old = true;
-    u32 width = 0, height = 0;
+    u32 width = 0, height = 0;                  // real; the game counts in its own pixels, scale times larger
+    float scale_x = 1, scale_y = 1; u32 game_width = 0, game_height = 0;
     Image color, depth; VkFramebuffer buffer;
 };
 Target *target_of(SDL_Window *w);               // made on first use, and made again when the window changes size

@@ -154,7 +154,6 @@ static u32 bink_buffer_open(u32 window, u32 width, u32 height, u32) {
     if (!h || !memory) return 0;
     *at<Buffer>(h) = {width, height, width, height, 3, memory, width * 4};
     screens[h] = window;
-    grow_to_game(window);
     return h;
 }
 static void bink_buffer_close(u32 h) { if (screens.erase(h)) { guest_free(at<Buffer>(h)->memory); guest_free(h); } }

@@ -39,6 +39,12 @@ template <class... A> u64 call(u32 function, A... a) {
     u32 words[] = {u32(a)..., 0};
     return call_words(function, words, sizeof...(a));
 }
+// The same for a method: the object goes in a register
+u64 call_words(u32 function, const u32 *words, int count, u32 self);
+template <class... A> u64 call_method(u32 function, u32 self, A... a) {
+    u32 words[] = {u32(a)..., 0};
+    return call_words(function, words, sizeof...(a), self);
+}
 void thread_start(u32 stack_size);
 void thread_end();
 void faults_start();

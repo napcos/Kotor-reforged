@@ -1,4 +1,5 @@
 // user32, gdi32 and imm32 for a program with one or two windows, and DirectInput, on SDL 2.
+#include "display.hpp"
 #include "window.hpp"
 #include <SDL.h>
 #include <algorithm>
@@ -90,24 +91,29 @@ SDL_Window *sdl_window() {
     for (auto &[h, w] : windows) if (w.sdl) return w.sdl;
     return nullptr;
 }
+Fit fit(SDL_Window *s, int width, int height) {
+    std::lock_guard<std::recursive_mutex> g(lock);
+    Fit f{0, 0, width, height, width, height, 1};
+    for (auto &[h, w] : windows) if (w.sdl == s) { f.game_width = std::max(w.place.right - w.place.left, 1); f.game_height = std::max(w.place.bottom - w.place.top, 1); }
+    f.scale = std::min(double(width) / f.game_width, double(height) / f.game_height);
+    f.width = std::min(int(f.game_width * f.scale + 0.5), width); f.height = std::min(int(f.game_height * f.scale + 0.5), height);
+    // A pixel missing at the side is rounding, not another shape
+    if (width - f.width <= 2) f.width = width;
+    if (height - f.height <= 2) f.height = height;
+    f.x = (width - f.width) / 2; f.y = (height - f.height) / 2;
+    return f;
+}
 
 SDL_Window *sdl_window_of(u32 h) { std::lock_guard<std::recursive_mutex> g(lock); Window *w = find(h); return w ? w->sdl : nullptr; }
 
-void grow_to_game(u32 h) {
-    VideoTurn turn;
-    std::lock_guard<std::recursive_mutex> g(lock);
-    Window *movie = find(h);
-    if (!movie) return;
-    int w, high, now_w, now_h;
-    SDL_GetWindowSize(movie->sdl, &now_w, &now_h);
-    for (auto &[other, game] : windows) {
-        if (other == h || !game.shown) continue;
-        SDL_GetWindowSize(game.sdl, &w, &high);
-        if (w < now_w || high < now_h || (w == now_w && high == now_h)) continue;
-        now_w = w; now_h = high;
-        SDL_SetWindowSize(movie->sdl, w, high);
-        SDL_SetWindowPosition(movie->sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
-    }
+static void mouse_at(i32 x, i32 y) {      // from the window to the picture of the game
+    Window *w = find(main_window);
+    if (!w) return;
+    int width, height;
+    SDL_GetWindowSize(w->sdl, &width, &height);
+    Fit f = fit(w->sdl, width, height);
+    mouse_x = std::clamp((x - f.x) * f.game_width / std::max(f.width, 1), 0, f.game_width - 1);
+    mouse_y = std::clamp((y - f.y) * f.game_height / std::max(f.height, 1), 0, f.game_height - 1);
 }
 
 void input_poll() {
@@ -143,7 +149,7 @@ void input_poll() {
             }
             break;
         case SDL_MOUSEMOTION:
-            mouse_x = e.motion.x; mouse_y = e.motion.y;
+            mouse_at(e.motion.x, e.motion.y);
             axis[0] += e.motion.xrel; axis[1] += e.motion.yrel;
             if (e.motion.xrel) record(true, 0, u32(e.motion.xrel));
             if (e.motion.yrel) record(true, 4, u32(e.motion.yrel));
@@ -152,7 +158,7 @@ void input_poll() {
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
             int b = e.button.button == SDL_BUTTON_LEFT ? 0 : e.button.button == SDL_BUTTON_RIGHT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : 3;
             bool down = e.type == SDL_MOUSEBUTTONDOWN;
-            mouse_x = e.button.x; mouse_y = e.button.y;
+            mouse_at(e.button.x, e.button.y);
             button_state[b] = down ? 0x80 : 0; record(true, 12 + u32(b), down ? 0x80 : 0);
             if (b < 3) post(main_window, (b == 0 ? 0x201 : b == 1 ? 0x204 : 0x207) + !down, mouse_buttons(), xy(mouse_x, mouse_y));
             break;
@@ -192,7 +198,8 @@ static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 s
         VideoTurn turn;
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24); SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
         SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
-        n.sdl = SDL_CreateWindow(title ? title : "", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, window_kind | SDL_WINDOW_HIDDEN);
+        n.sdl = SDL_CreateWindow(title ? title : "", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, display().width, display().height,
+                                 window_kind | SDL_WINDOW_HIDDEN | (display().full ? u32(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0));
     }
     if (!n.sdl) stop("cannot open a window: %s", SDL_GetError());
     n.thread = guest->id; n.procedure = classes[cls]; n.style = style; n.ex_style = ex; n.place = {x, y, x + w, y + h}; n.title = title ? title : "";
@@ -245,11 +252,6 @@ static void resize(u32 h, i32 x, i32 y, i32 cx, i32 cy, bool move, bool size) {
     if (move) { cx += 0; w->place = {x, y, x + w->place.right - w->place.left, y + w->place.bottom - w->place.top}; }
     if (size && cx > 0 && cy > 0) {
         w->place.right = w->place.left + cx; w->place.bottom = w->place.top + cy;
-        {
-            VideoTurn turn;
-            SDL_SetWindowSize(w->sdl, cx, cy);
-            SDL_SetWindowPosition(w->sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
-        }
         send(h, 0x05, 0, xy(cx, cy));
     }
 }
@@ -317,8 +319,7 @@ static const std::vector<SDL_Point> &modes() {
     static std::vector<SDL_Point> list;
     if (list.empty()) {
         if (!SDL_WasInit(SDL_INIT_VIDEO)) SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
-        list = {{640, 480}, {800, 600}, {1024, 768}, {1280, 960}, {1280, 1024}, {1600, 1200}};
-        for (int i = 0; i < SDL_GetNumDisplayModes(0); i++) { SDL_DisplayMode m; if (!SDL_GetDisplayMode(0, i, &m)) list.push_back({m.w, m.h}); }
+        list = {{640, 480}, {display().game_width, display().game_height}};
         auto less = [](SDL_Point a, SDL_Point b) { return a.x != b.x ? a.x < b.x : a.y < b.y; };
         std::sort(list.begin(), list.end(), less);
         list.erase(std::unique(list.begin(), list.end(), [](SDL_Point a, SDL_Point b) { return a.x == b.x && a.y == b.y; }), list.end());
@@ -350,7 +351,13 @@ static u32 win_DestroyCursor(u32) { return 1; }
 static u32 win_SetCursorPos(i32 x, i32 y) {
     VideoTurn turn;
     std::lock_guard<std::recursive_mutex> g(lock);
-    if (Window *w = find(main_window)) { mouse_x = x - w->place.left; mouse_y = y - w->place.top; SDL_WarpMouseInWindow(w->sdl, mouse_x, mouse_y); }
+    if (Window *w = find(main_window)) { 
+        mouse_x = x - w->place.left; mouse_y = y - w->place.top;
+        int width, height;
+        SDL_GetWindowSize(w->sdl, &width, &height);
+        Fit f = fit(w->sdl, width, height);
+        SDL_WarpMouseInWindow(w->sdl, f.x + int((mouse_x + 0.5) * f.width / f.game_width), f.y + int((mouse_y + 0.5) * f.height / f.game_height));
+    }
     return 1;
 }
 static u32 win_GetCursorInfo(u32 *i) {
