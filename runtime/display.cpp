@@ -51,6 +51,8 @@ static u32 size_from_settings(u32 *width, u32 *height, u8 *bits, u32 *frequency)
 static void do_size_from_settings(Guest &g) {
     *at<u32>(g.ecx + 0x4c0) = 0;        // AllowHighMonitorFrequency
     *at<u32>(0x78d1dc) = 60;
+    // The list in the options has one size: show the real one there, in place of the format "%d x %d @ %d Hz"
+    snprintf(at<char>(0x758308), 16, "%d x %d", display().width, display().height);
     // Dialogues are shown between two black bars, with the answers in the lower one. The picture is 3/7 of the width high,
     // which on a wide screen leaves no room for them: the bars are at least as high as at 640x480
     const float high = std::min(3.0f / 7.0f, float(display().game_height - 2 * 104) / float(display().game_width));

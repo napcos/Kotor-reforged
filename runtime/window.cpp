@@ -437,12 +437,39 @@ static u32 dev_data(u32 self, u32 size, u32 *out, u32 *count, u32 flags) {
 }
 static u32 dev_info(u32 self, u32 *i) { u32 size = i[0]; std::memset(i + 1, 0, size - 4); i[9] = devices[self].mouse ? 0x112 : 0x413; std::strcpy(reinterpret_cast<char *>(i + 10), devices[self].mouse ? "Mouse" : "Keyboard"); return 0; }
 
+#ifdef _WIN32
+extern "C" __declspec(dllimport) int __stdcall GetKeyNameTextA(long, char *, int);
+#endif
+// The game shows the names of the keys, in the language of the system
+static u32 dev_object_info(u32 self, u32 *i, u32 object, u32 how) {
+    if (devices[self].mouse) return BAD;
+    const u32 dik = how == 2 ? object >> 8 & 0xffff : object, size = i[0];
+    const Key *key = nullptr;
+    for (auto &k : keys) if (k.dik == dik) key = &k;
+    if (!key) return 0x80070002;
+    std::memset(i + 1, 0, size - 4);
+    i[1] = 0x55728220; i[2] = 0x11cfd33c; i[3] = 0x4544c7bf; i[4] = 0x00005453;       // GUID_Key
+    i[5] = dik; i[6] = dik << 8 | 4;
+    char *name = reinterpret_cast<char *>(i + 8);
+#ifdef _WIN32
+    const bool extended = dik == 0x45 || (dik > 0x80 && dik != 0xc5);
+    GetKeyNameTextA(long((dik & 0x7f) << 16 | (extended ? 1u << 24 : 0u)), name, 260);
+#endif
+    if (!*name) {
+        const char *n = SDL_GetKeyName(SDL_GetKeyFromScancode(SDL_Scancode(key->sdl)));
+        if (!*n || *n & 0x80) n = SDL_GetScancodeName(SDL_Scancode(key->sdl));
+        snprintf(name, 260, "%s", n);
+    }
+    note("key %x: %s", dik, name);
+    return 0;
+}
+
 static u32 make_device(bool mouse) {
     static const Handler methods[] = {
         stdcall<di_query>, stdcall<di_ref>, stdcall<di_release>, stdcall<dev_caps>, stdcall<di_yes<u32, u32, u32, u32>> /* EnumObjects */,
         stdcall<dev_get_property>, stdcall<dev_set_property>, stdcall<dev_acquire>, stdcall<dev_unacquire>, stdcall<dev_state>, stdcall<dev_data>,
         stdcall<di_yes<u32, u32>> /* SetDataFormat */, stdcall<di_yes<u32, u32>> /* SetEventNotification */, stdcall<di_yes<u32, u32, u32>> /* SetCooperativeLevel */,
-        stdcall<di_no<u32, u32, u32, u32>> /* GetObjectInfo */, stdcall<dev_info>, stdcall<di_yes<u32, u32, u32>> /* RunControlPanel */, stdcall<di_yes<u32, u32, u32, u32>> /* Initialize */,
+        stdcall<dev_object_info>, stdcall<dev_info>, stdcall<di_yes<u32, u32, u32>> /* RunControlPanel */, stdcall<di_yes<u32, u32, u32, u32>> /* Initialize */,
         stdcall<di_no<u32, u32, u32, u32, u32>> /* CreateEffect */, stdcall<di_yes<u32, u32, u32, u32>> /* EnumEffects */, stdcall<di_no<u32, u32, u32>> /* GetEffectInfo */,
         stdcall<di_no<u32, u32>> /* GetForceFeedbackState */, stdcall<di_no<u32, u32>> /* SendForceFeedbackCommand */, stdcall<di_yes<u32, u32, u32, u32>> /* EnumCreatedEffectObjects */,
         stdcall<di_no<u32, u32>> /* Escape */, stdcall<di_yes<u32>> /* Poll */, stdcall<di_no<u32, u32, u32, u32, u32>> /* SendDeviceData */,

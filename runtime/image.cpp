@@ -1,5 +1,6 @@
 // Loads the converted program and carries calls and exceptions between it and the runtime.
 #include "guest.hpp"
+#include <SDL.h>
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -14,6 +15,7 @@
 #else
 #include <csignal>
 #include <sys/mman.h>
+#include <unistd.h>
 #include <ucontext.h>
 #endif
 
@@ -143,6 +145,12 @@ void stop(const char *format, ...) {
         va_start(a, format); vsnprintf(text, sizeof text, format, a); va_end(a);
         MessageBoxA(nullptr, text, "KOTOR Reforged", MB_ICONERROR | MB_SETFOREGROUND);
     }
+#else
+    if (!getenv("KOTOR_QUIET") && !isatty(2)) {
+        char text[1024];
+        va_start(a, format); vsnprintf(text, sizeof text, format, a); va_end(a);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "KOTOR Reforged", text, nullptr);
+    }
 #endif
     _Exit(3);
 }
@@ -187,8 +195,13 @@ void image_load(const char *path, u32 &entry) {
     if (!f || fread(magic, 1, 8, f) != 8 || std::memcmp(magic, "KOTORIMG", 8) || fread(h, 4, 9, f) != 9) stop("cannot read %s", path);
     auto read = [&](void *p, size_t n) { if (fread(p, 1, n, f) != n) stop("%s is damaged", path); };
     text_start = h[0]; text_size = h[1]; entry = h[6];
+#ifdef _WIN32
+    // This program was loaded there and has an empty section for it: tools/fixed_place.py
+    if (u64(GetModuleHandleA(nullptr)) != 0x400000) stop("this program was not loaded at 400000");
+#else
     reserve(0x400000, 0x1000);          // where the program expects its own header
     reserve(0x730000, 0x836000 - 0x730000);
+#endif
     reserve(h[0], (h[1] + 0xfff) & ~0xfffu);
     reserve(STUBS, 0x10000);
     read(at(h[0]), h[1]); read(at(h[2]), h[3]); read(at(h[4]), h[5]);
