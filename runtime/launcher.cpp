@@ -200,6 +200,7 @@ bool settings_save() {
     return good && settings_change(GAME_SETTINGS, SOUND_PART, s.echo ? std::vector<std::pair<std::string, std::string>>{{"EAX", "3"}, {"Force Software", "0"}} : std::vector<std::pair<std::string, std::string>>{{"EAX", "0"}});
 }
 
+std::string converter();
 // ---- Work that takes time, away from the window
 std::atomic<int> working{0};                    // 1: a dialog of the system, 2: making kotor.img
 std::mutex lock; std::string found, step; int percent, result; bool ready;      // of that work
@@ -207,6 +208,7 @@ enum { FOLDER, PROGRAM, IMAGE } asked;
 FILE *report;
 void begin(int kind, std::function<void()> f) { working = kind; ready = false; std::thread([f] { f(); std::lock_guard<std::mutex> g(lock); ready = true; }).detach(); }
 
+bool no_image() { return find_image().empty() || (image_is_old() && !converter().empty()); }
 std::string converter() {                       // the folder with what makes kotor.img, in the packages that have it
     std::error_code e;
     const std::string p = program_place() + "converter/";
@@ -218,17 +220,19 @@ std::string game_program() {                    // swkotor.exe, however it is wr
         if (!SDL_strcasecmp(i->path().filename().string().c_str(), "swkotor.exe")) return i->path().string();
     return "";
 }
+std::string python(const std::string &p) {
+#ifdef _WIN32
+    return p + "python/python.exe";
+#else
+    return p + "python/bin/python3";
+#endif
+}
 void make_image(const std::string &exe) {
     const std::string p = converter();
     percent = 0; step.clear(); asked = IMAGE;
     report = fopen((user_place() + "converter.log").c_str(), "w");
-#ifdef _WIN32
-    const std::string python = p + "python/python.exe";
-#else
-    const std::string python = p + "python/bin/python3";
-#endif
     begin(2, [=] {
-        result = run_program({python, "-I", p + "tools/prepare.py", exe, user_place()}, [](const std::string &l) {
+        result = run_program({python(p), "-I", p + "tools/prepare.py", exe, user_place()}, [](const std::string &l) {
             std::lock_guard<std::mutex> g(lock);
             if (report) { fprintf(report, "%s\n", l.c_str()); fflush(report); }
             int n = 0;
@@ -244,7 +248,9 @@ Page page = GAME; int focus = -1; float scroll = 0;             // focus: a row;
 bool keys_used = false;                 // the choice is shown for keyboard and controller only
 std::vector<Row> rows;
 struct Popup { bool open = false; std::string title; std::vector<std::string> options; int value = 0; float scroll = 0; std::function<void(int)> set; } popup;
-bool leaving = false, playing = false, wrong_program = false;
+bool leaving = false, wrong_program = false;
+std::atomic<bool> playing{false}, played{false};        // the game is open; it has just been closed
+int game_code;
 std::vector<std::pair<Box, std::function<void()>>> spots;       // what the mouse can press now
 std::vector<Box> row_boxes;
 float content = 0;                      // the height of all rows
@@ -265,19 +271,35 @@ void choose_folder() {
     asked = FOLDER;
     begin(1, [] { std::string f = ask_folder(); std::lock_guard<std::mutex> g(lock); found = f; });
 }
+void start_game() {
+    message.clear(); bad = false; playing = true; page = GAME; focus = -1;
+    pad_stop();                 // the controller is for the game now
+    std::thread([f = folder] { game_code = run_game(f); played = true; }).detach();
+}
+void game_closed() {
+    if (!played) return;
+    played = false; playing = false;
+    pad_start();
+    settings_open();            // the options of the game may have changed them
+    if ((bad = game_code != 0)) message = say("Il gioco si è chiuso con un errore: vedi kotor-reforged.log in ", "The game closed with an error: see kotor-reforged.log in ") + user_place();
+}
+bool locked() {
+    if (playing) { message = say("Il gioco è aperto: chiudilo per cambiare le impostazioni.", "The game is running: close it to change the settings."); bad = false; }
+    return playing;
+}
 void play() {
-    if (working) return;
+    if (working || playing) return;
     message.clear(); bad = true;
     if (!is_game(folder)) { message = say("Scegli prima la cartella del gioco.", "Choose the game folder first."); page = GAME; focus = 0; return; }
     if (!settings_save()) { message = say("Non riesco a scrivere le impostazioni nella cartella del gioco.", "The settings cannot be saved in the game folder."); return; }
-    if (find_image().empty()) {
+    if (no_image()) {
         if (converter().empty()) { message = say("Manca kotor.img, e questo pacchetto non ha gli strumenti per crearlo.", "kotor.img is missing, and this package has no tools to make it."); return; }
         const std::string exe = game_program();
         if (exe.empty()) { message = say("Nella cartella del gioco non c'è swkotor.exe.", "There is no swkotor.exe in the game folder."); return; }
         make_image(exe);
         return;
     }
-    playing = true;
+    start_game();
 }
 void work_done() {
     std::lock_guard<std::mutex> g(lock);
@@ -289,7 +311,7 @@ void work_done() {
     } else if (asked == PROGRAM && !found.empty()) make_image(found);
     else if (asked == IMAGE) {
         wrong_program = result == 3 || result == 4;
-        if (!result && !find_image().empty()) { playing = true; return; }
+        if (!result && !no_image()) { start_game(); return; }
         message = result == 3 ? say("Lo swkotor.exe di Steam è cifrato e non si può preparare: serve quello di GOG 1.03.", "The Steam swkotor.exe is encrypted and cannot be converted: the GOG 1.03 one is needed.")
                 : result == 4 ? say("Questo swkotor.exe non è quello di GOG 1.03, l'unico che so preparare.", "This is not the GOG 1.03 swkotor.exe, the only one that can be converted.")
                 : say("La preparazione non è riuscita: vedi converter.log in ", "The preparation failed: see converter.log in ") + (result == 3 || result == 4 ? "" : user_place());
@@ -328,8 +350,8 @@ void make_rows() {
         }});
         rows.push_back(choice(italian() ? "Lingua / Language" : "Language / Lingua", say("Solo per il launcher. Il gioco resta nella lingua della tua copia.", "For the launcher only. The game keeps the language of your copy."),
                               {say("Del sistema", "System default"), "Italiano", "English"}, language_now(), [](int i) { language_choose(Language(i)); message.clear(); }));
-        rows.push_back({find_image().empty() ? say("Il gioco va ancora preparato", "The game has not been prepared yet") : say("Il gioco è pronto", "The game is ready"),
-                        find_image().empty() ? say("Al primo avvio il tuo swkotor.exe viene convertito. Ci vogliono uno o due minuti, una volta sola.", "Your swkotor.exe is converted on first launch. It takes a minute or two, only once.")
+        rows.push_back({playing ? say("Il gioco è aperto", "The game is running") : no_image() ? say("Il gioco va ancora preparato", "The game has not been prepared yet") : say("Il gioco è pronto", "The game is ready"),
+                        playing ? say("Quando lo chiudi puoi cambiare le impostazioni e giocare di nuovo.", "When you close it you can change the settings and play again.") : no_image() ? say("Al primo avvio il tuo swkotor.exe viene convertito. Ci vogliono uno o due minuti, una volta sola.", "Your swkotor.exe is converted on first launch. It takes a minute or two, only once.")
                                              : say("Premi Gioca per cominciare.", "Press Play to begin."), {}, 0, false, nullptr, nullptr});
     } else if (!has) rows.push_back({say("Scegli prima la cartella del gioco", "Choose the game folder first"), say("Le impostazioni sono salvate lì.", "The settings are saved there."), {}, 0, false, nullptr, [] { page = GAME; focus = 0; }});
     else if (page == VIDEO) {
@@ -378,12 +400,13 @@ void make_rows() {
 }
 void change(int i, int by) {
     Row &r = rows[size_t(i)];
-    if (r.options.empty()) return;
+    if (r.options.empty() || locked()) return;
     const int n = int(r.options.size()), v = r.slider || n > 6 ? std::clamp(r.value + by, 0, n - 1) : (r.value + by + n) % n;
     r.set(v);
 }
 void press(int i) {
     Row r = rows[size_t(i)];
+    if (locked()) return;
     if (r.press) r.press();
     else if (r.options.size() == 2) change(i, 1);
     else if (!r.options.empty()) popup = {true, r.label, r.options, r.value, 1e9f, r.set};
@@ -460,10 +483,10 @@ void draw(float mx, float my) {
         if (free) spots.push_back({b, [i] { page = Page(i); scroll = 0; focus = -1; }});
     }
     const Box start{24, h - 92, SIDE - 48, 64};
-    const bool over = free && (start.has(mx, my) || (focus == -2 && keys_used));
+    const bool over = free && !playing && (start.has(mx, my) || (focus == -2 && keys_used));
     if (over) shape({start.x - 3, start.y - 3, start.w + 6, start.h + 6}, 12, {255, 226, 170, 120});
-    shape(start, 10, over ? SDL_Color{246, 208, 138, 255} : GOLD, {168, 122, 62, 255});
-    text(say("GIOCA", "PLAY"), start.x + start.w / 2, start.y + start.h / 2, 34, INK, true, MIDDLE);
+    if (playing) shape(start, 10, LIT); else shape(start, 10, over ? SDL_Color{246, 208, 138, 255} : GOLD, {168, 122, 62, 255});
+    text(playing ? say("IN GIOCO", "RUNNING") : say("GIOCA", "PLAY"), start.x + start.w / 2, start.y + start.h / 2, playing ? 28 : 34, playing ? GOLD : INK, true, MIDDLE);
     if (free) spots.push_back({start, play});
 
     // The rows
@@ -563,8 +586,31 @@ void draw(float mx, float my) {
 }
 }
 
-std::string launcher(std::string first) {
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { note("SDL: %s", SDL_GetError()); return first; }
+int prepare_game(const std::string &where, const std::string &program) {
+    auto say_no = [](int code, const char *why) { printf("%s\n", why); fflush(stdout); return code; };
+    folder = where;
+    if (!is_game(folder)) return say_no(15, "The game is not in this folder: chitin.key is missing.");
+    const std::string p = converter(), exe = program.empty() ? game_program() : program;
+    if (p.empty()) return say_no(1, "This package has no tools to make kotor.img.");
+    if (exe.empty()) return say_no(15, "There is no swkotor.exe in the game folder.");
+    report = fopen((user_place() + "converter.log").c_str(), "w");
+    const int code = run_program({python(p), "-I", p + "tools/prepare.py", exe, user_place()}, [](const std::string &l) {
+        if (report) { fprintf(report, "%s\n", l.c_str()); fflush(report); }
+        int n = 0;
+        if (std::sscanf(l.c_str(), "@ %d", &n) == 1) { printf("progress %d.%02d Converting swkotor.exe\n", n / 100, n % 100); fflush(stdout); }
+    });
+    if (report) fclose(report);
+    if (code == 3) return say_no(13, "The Steam swkotor.exe is encrypted and cannot be converted: the GOG 1.03 one is needed.");
+    if (code == 4) return say_no(14, "This is not the GOG 1.03 swkotor.exe, the only one that can be converted.");
+    if (code) return say_no(1, "The conversion failed: see converter.log.");
+    files_start(folder.c_str(), reforged_places());
+    if (setting(OUR_SETTINGS, OUR_PART, "Launcher").empty())        // as the first time in our launcher: the echo on
+        if (settings_change(GAME_SETTINGS, SOUND_PART, {{"EAX", "3"}, {"Force Software", "0"}})) settings_change(OUR_SETTINGS, OUR_PART, {{"Launcher", "1"}});
+    return 0;
+}
+
+void launcher(std::string first) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { stop("SDL: %s", SDL_GetError()); }
     pad_start();
     folder = first;
     stbtt_InitFont(&fonts[0].info, font_text, 0); stbtt_InitFont(&fonts[1].info, font_title, 0);
@@ -583,7 +629,7 @@ std::string launcher(std::string first) {
     window = SDL_CreateWindow("KOTOR Reforged", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, int(1120 * size), int(700 * size), SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     renderer = window ? SDL_CreateRenderer(window, -1, SDL_RENDERER_PRESENTVSYNC) : nullptr;
     if (window && !renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
-    if (!renderer) { note("no launcher: %s", SDL_GetError()); if (window) SDL_DestroyWindow(window); return first; }
+    if (!renderer) stop("no launcher: %s", SDL_GetError());
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_SetWindowMinimumSize(window, 800, 500);
     Picture small;
@@ -593,9 +639,11 @@ std::string launcher(std::string first) {
     make_rows();
     PadState before; Order repeating = UP; u32 again = 0;
     float mx = -1, my = -1; int still = 0, held = -1;       // held: the slider that the mouse moves
-    while (!leaving && !playing) {
+    while (!leaving) {
         SDL_Event e;
-        bool fresh = SDL_WaitEventTimeout(&e, still > 3 ? 33 : 8);
+        const bool was_playing = playing;
+        bool fresh = SDL_WaitEventTimeout(&e, playing ? 250 : still > 3 ? 33 : 8);
+        const bool idle = playing && !fresh;    // the game needs the computer more than this window
         still = fresh ? 0 : still + 1;
         int ww, wh, pw, ph;
         SDL_GetWindowSize(window, &ww, &wh); SDL_GetRendererOutputSize(renderer, &pw, &ph);
@@ -619,7 +667,7 @@ std::string launcher(std::string first) {
                 if (held >= 0 && held < int(rows.size())) {
                     const Row &r = rows[size_t(held)];
                     const float right = row_boxes[size_t(held)].x + row_boxes[size_t(held)].w - 14, from = right - 276 + 42, to = right - 42;
-                    r.set(std::clamp(int(std::round((mx - from) / (to - from) * float(r.options.size() - 1))), 0, int(r.options.size()) - 1));
+                    if (!locked()) r.set(std::clamp(int(std::round((mx - from) / (to - from) * float(r.options.size() - 1))), 0, int(r.options.size()) - 1));
                     make_rows();
                 } else if (down) {
                     for (auto i = spots.rbegin(); i != spots.rend(); ++i) if (i->first.has(mx, my)) { auto f = i->second; f(); make_rows(); break; }
@@ -648,7 +696,8 @@ std::string launcher(std::string first) {
         if (now.connected && std::fabs(now.right[1]) > 0.25f) (popup.open ? popup.scroll : scroll) += now.right[1] * 14;
         before = now;
 
-        work_done();
+        work_done(); game_closed();
+        if (idle && playing == was_playing) continue;
         const float fitting = std::min(float(pw) / 1120, float(ph) / 700);
         if (std::fabs(fitting - scale) > 0.001f) { scale = std::max(fitting, 0.4f); for (Font &f : fonts) { for (auto &g : f.made) if (g.second.texture) SDL_DestroyTexture(g.second.texture); f.made.clear(); } }
         width = int(float(pw) / scale); height = int(float(ph) / scale);
@@ -658,5 +707,5 @@ std::string launcher(std::string first) {
     }
     SDL_DestroyRenderer(renderer); SDL_DestroyWindow(window);
     SDL_Quit();
-    return playing ? folder : "";
+    while (playing && !played) SDL_Delay(200);      // Steam, Proton and the AppImage end with this program, and the game must not
 }

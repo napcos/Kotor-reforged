@@ -16,37 +16,31 @@ static LONG WINAPI crashed(EXCEPTION_POINTERS *p) {
 #include <unistd.h>
 #endif
 
-// The game wants memory at fixed places, which the launcher and the libraries of the system may have taken: it starts afresh
-static int start_again(const std::string &folder, char **argv) {
-#ifdef _WIN32
-    (void)argv;
-    char self[MAX_PATH] = {};
-    GetModuleFileNameA(nullptr, self, sizeof self);
-    std::string command = quoted(self) + " " + quoted(folder);
-    STARTUPINFOA i{};
-    i.cb = sizeof i;
-    PROCESS_INFORMATION p{};
-    if (!CreateProcessA(self, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &i, &p)) stop("cannot start the game");
-    AllowSetForegroundWindow(p.dwProcessId);
-    WaitForSingleObject(p.hProcess, INFINITE);          // Steam and Proton look at this program
-    DWORD code = 1;
-    GetExitCodeProcess(p.hProcess, &code);
-    return int(code);
-#else
-    char *list[] = {argv[0], const_cast<char *>(folder.c_str()), nullptr};
-    execv("/proc/self/exe", list);
-    stop("cannot start the game");
-#endif
-}
-
 int main(int argc, char **argv) {
 #ifdef _WIN32
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");        // sizes in real pixels
 #endif
-    places_start();
-    if (argc < 2 && !getenv("KOTOR_QUIET")) {
-        const std::string chosen = launcher(find_game());
-        return chosen.empty() ? 0 : start_again(chosen, argv);
+    std::string game, data, exe;        // --game FOLDER --data FOLDER --program swkotor.exe, also written --game=FOLDER
+    bool prepare = false;
+    for (int i = 1; i < argc; i++) {
+        const std::string a = argv[i];
+        auto value = [&](const char *name, std::string &to) {
+            const size_t n = std::strlen(name);
+            if (a.compare(0, n, name)) return false;
+            if (a.size() == n && i + 1 < argc) to = argv[++i]; else if (a[n] == '=') to = a.substr(n + 1); else return false;
+            return true;
+        };
+        if (a == "--prepare") prepare = true;
+        else if (!value("--game", game) && !value("--data", data) && !value("--program", exe)) {
+            if (a[0] == '-') { fprintf(stderr, "usage: kotor-reforged [--game] FOLDER [--data FOLDER] [--prepare [--program swkotor.exe]]\n"); return 2; }
+            game = a;
+        }
+    }
+    places_start(data);
+    if (prepare) return prepare_game(game, exe);
+    if (game.empty() && !getenv("KOTOR_QUIET")) {
+        launcher(find_game());
+        return 0;
     }
     const char *l = getenv("KOTOR_LOG");
     logging = l && *l && *l != '0';
@@ -65,7 +59,7 @@ int main(int argc, char **argv) {
         SDL_setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
         SDL_setenv("GALLIUM_DRIVER", "zink", 0);
     }
-    const std::string folder = argc > 1 ? argv[1] : find_game();
+    const std::string folder = game.empty() ? find_game() : game;
     if (!is_game(folder)) stop(say("in \"%s\" non c'è il gioco: serve la cartella con il file chitin.key", "no game in \"%s\": give its folder, the one with chitin.key"), folder.c_str());
     note("game in %s", folder.c_str());
     const std::string image = find_image();

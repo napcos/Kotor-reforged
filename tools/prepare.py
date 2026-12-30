@@ -11,11 +11,17 @@ HERE = pathlib.Path(__file__).resolve().parent
 PLACE = HERE.parent             # of the package: tools, hints, runtime/x64, bin
 exe, folder = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
 
+version = (PLACE / "version").read_text().strip() if (PLACE / "version").exists() else ""
+image, stamp = folder / "kotor.img", folder / "kotor.img.version"
+
 print("@ 0", flush=True)
 data = exe.read_bytes()
 if hashlib.sha256(data).hexdigest() != GOG:
     print("%s is not swkotor.exe of GOG 1.03" % exe)
     sys.exit(3 if b".bind\0\0\0" in data[:0x1000] else 4)
+if version and image.exists() and stamp.exists() and stamp.read_text().strip() == version:
+    print("already made\n@ 100", flush=True)
+    sys.exit()
 end = ".exe" if os.name == "nt" else ""
 env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1", PYTHONUNBUFFERED="1",
            KOTOR_SRW=str(PLACE / "bin" / ("srw" + end)), KOTOR_NASM=str(PLACE / "bin" / ("nasm" + end)))
@@ -38,5 +44,8 @@ with tempfile.TemporaryDirectory(prefix="kotor-", dir=folder, ignore_cleanup_err
         sys.exit(1)
     # Beside the final name first, so that a half-written file never has it
     shutil.move(pathlib.Path(work) / "kotor.img", folder / "kotor.img.new")
-os.replace(folder / "kotor.img.new", folder / "kotor.img")
+stamp.unlink(missing_ok=True)
+os.replace(folder / "kotor.img.new", image)
+if version:
+    stamp.write_text(version + "\n")
 print("@ 100", flush=True)

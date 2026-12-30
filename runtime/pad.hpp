@@ -24,6 +24,7 @@ struct PadSettings {
 
 struct PadState { bool connected = false; bool button[PAD_BUTTONS]{}; float left[2]{}, right[2]{}; };   // -1..1, right and down positive
 void pad_start();               // after SDL_Init
+void pad_stop();                // leaves the controller to others, until pad_start
 PadState pad_read();            // needs that somebody reads the events of SDL
 std::string pad_name();         // "" without a controller
 PadLabels pad_type();           // what the controller connected now is

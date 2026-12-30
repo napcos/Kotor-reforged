@@ -1,0 +1,431 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Star Wars: Knights of the Old Republic - Reforged",
+  "repo": "napcos/Kotor-reforged",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your game folder, GOG or Steam: the one with the file chitin.key.",
+      "role": "game",
+      "formats": [
+        { "type": "folder" }
+      ],
+      "check": { "file": "chitin.key" }
+    },
+    {
+      "id": "program",
+      "label": "Only with the Steam version: swkotor.exe of GOG 1.03, because the Steam one is encrypted.",
+      "role": "update",
+      "optional": true,
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["exe"]
+        }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": ["kotor-reforged.exe", "KOTOR-Reforged-Linux-x64.AppImage"],
+    "args": [
+      "--prepare",
+      "--game={input:game}",
+      "--program={input:program}",
+      "--data={data}"
+    ],
+    "label": "Converting your swkotor.exe: a minute or two, only once",
+    "done": [
+      "{data}/kotor.img"
+    ]
+  },
+  "start": {
+    "program": ["kotor-reforged.exe", "KOTOR-Reforged-Linux-x64.AppImage"],
+    "args": [
+      "--game={input:game}",
+      "--data={data}"
+    ]
+  },
+  "config": [
+    {
+      "id": "game",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{input:game}/swkotor.ini"
+        }
+      ]
+    },
+    {
+      "id": "reforged",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{input:game}/kotor-reforged.ini"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Video",
+      "in": "reforged",
+      "help": "Higher than the desktop: cleaner, but slower.",
+      "choices": [
+        {
+          "label": "Desktop",
+          "set": { "KOTOR Reforged/Resolution": "0x0" }
+        },
+        {
+          "label": "1280 x 720",
+          "set": { "KOTOR Reforged/Resolution": "1280x720" }
+        },
+        {
+          "label": "1920 x 1080",
+          "set": { "KOTOR Reforged/Resolution": "1920x1080" }
+        },
+        {
+          "label": "2560 x 1440",
+          "set": { "KOTOR Reforged/Resolution": "2560x1440" }
+        },
+        {
+          "label": "3840 x 2160",
+          "set": { "KOTOR Reforged/Resolution": "3840x2160" }
+        }
+      ],
+      "defaults": { "KOTOR Reforged/Resolution": "0x0" }
+    },
+    {
+      "id": "fullscreen",
+      "label": "Full Screen",
+      "group": "Video",
+      "in": "game",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Graphics Options/FullScreen": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Graphics Options/FullScreen": "1" }
+        }
+      ],
+      "defaults": { "Graphics Options/FullScreen": "1" }
+    },
+    {
+      "id": "interface",
+      "label": "Text and Icon Size (%)",
+      "group": "Video",
+      "in": "reforged",
+      "help": "100 is as large as in the original game at 800x600.",
+      "slider": { "key": "KOTOR Reforged/Interface", "min": 25, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "KOTOR Reforged/Interface": "75" }
+    },
+    {
+      "id": "antialiasing",
+      "label": "Antialiasing",
+      "group": "Video",
+      "in": "game",
+      "help": "Smooths jagged edges.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Graphics Options/Anti Aliasing": "0" }
+        },
+        {
+          "label": "2x",
+          "set": { "Graphics Options/Anti Aliasing": "2" }
+        },
+        {
+          "label": "4x",
+          "set": { "Graphics Options/Anti Aliasing": "4" }
+        },
+        {
+          "label": "8x",
+          "set": { "Graphics Options/Anti Aliasing": "8" }
+        }
+      ],
+      "defaults": { "Graphics Options/Anti Aliasing": "0" }
+    },
+    {
+      "id": "anisotropy",
+      "label": "Anisotropic Filtering",
+      "group": "Video",
+      "in": "game",
+      "help": "Keeps distant floors and walls sharp.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Graphics Options/Anisotropy": "1" }
+        },
+        {
+          "label": "2x",
+          "set": { "Graphics Options/Anisotropy": "2" }
+        },
+        {
+          "label": "4x",
+          "set": { "Graphics Options/Anisotropy": "4" }
+        },
+        {
+          "label": "8x",
+          "set": { "Graphics Options/Anisotropy": "8" }
+        },
+        {
+          "label": "16x",
+          "set": { "Graphics Options/Anisotropy": "16" }
+        }
+      ],
+      "defaults": { "Graphics Options/Anisotropy": "1" }
+    },
+    {
+      "id": "vsync",
+      "label": "V-Sync",
+      "group": "Video",
+      "in": "game",
+      "help": "Prevents screen tearing.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Graphics Options/V-Sync": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Graphics Options/V-Sync": "1" }
+        }
+      ],
+      "defaults": { "Graphics Options/V-Sync": "1" }
+    },
+    {
+      "id": "effects",
+      "label": "Frame Buffer Effects",
+      "group": "Video",
+      "in": "game",
+      "help": "Glow and distortions.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Graphics Options/Frame Buffer": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Graphics Options/Frame Buffer": "1" }
+        }
+      ],
+      "defaults": { "Graphics Options/Frame Buffer": "1" }
+    },
+    {
+      "id": "shadows",
+      "label": "Shadows",
+      "group": "Video",
+      "in": "game",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Graphics Options/Shadows": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Graphics Options/Shadows": "1" }
+        }
+      ],
+      "defaults": { "Graphics Options/Shadows": "1" }
+    },
+    {
+      "id": "soft_shadows",
+      "label": "Soft Shadows",
+      "group": "Video",
+      "in": "game",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Graphics Options/Soft Shadows": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Graphics Options/Soft Shadows": "1" }
+        }
+      ],
+      "defaults": { "Graphics Options/Soft Shadows": "1" },
+      "when": { "Graphics Options/Shadows": "1" }
+    },
+    {
+      "id": "grass",
+      "label": "Grass",
+      "group": "Video",
+      "in": "game",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Graphics Options/Grass": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Graphics Options/Grass": "1" }
+        }
+      ],
+      "defaults": { "Graphics Options/Grass": "1" }
+    },
+    {
+      "id": "textures",
+      "label": "Texture Quality",
+      "group": "Video",
+      "in": "game",
+      "choices": [
+        {
+          "label": "Low",
+          "set": { "Graphics Options/Texture Quality": "0" }
+        },
+        {
+          "label": "Medium",
+          "set": { "Graphics Options/Texture Quality": "1" }
+        },
+        {
+          "label": "High",
+          "set": { "Graphics Options/Texture Quality": "2" }
+        }
+      ],
+      "defaults": { "Graphics Options/Texture Quality": "2" }
+    },
+    {
+      "id": "brightness",
+      "label": "Brightness (%)",
+      "group": "Video",
+      "in": "game",
+      "slider": { "key": "Graphics Options/Brightness", "min": 0, "max": 100, "step": 1, "format": "%.0f" },
+      "defaults": { "Graphics Options/Brightness": "57" }
+    },
+    {
+      "id": "echo",
+      "label": "Room echoes",
+      "group": "Sound",
+      "in": "game",
+      "help": "Each room has its own echo, as on the EAX sound cards of 2003.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Sound Options/EAX": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Sound Options/EAX": "3", "Sound Options/Force Software": "0" }
+        }
+      ],
+      "defaults": { "Sound Options/EAX": "0" }
+    },
+    {
+      "id": "controller",
+      "label": "Use Controller",
+      "group": "Controller",
+      "in": "reforged",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Controller/Enabled": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Controller/Enabled": "1" }
+        }
+      ],
+      "defaults": { "Controller/Enabled": "1" }
+    },
+    {
+      "id": "sensitivity",
+      "label": "Camera Speed (%)",
+      "group": "Controller",
+      "in": "reforged",
+      "slider": { "key": "Controller/Sensitivity", "min": 20, "max": 200, "step": 10, "format": "%.0f" },
+      "defaults": { "Controller/Sensitivity": "100" }
+    },
+    {
+      "id": "dead_zone",
+      "label": "Stick Dead Zone (%)",
+      "group": "Controller",
+      "in": "reforged",
+      "help": "Raise it if the character moves by itself.",
+      "slider": { "key": "Controller/DeadZone", "min": 0, "max": 60, "step": 1, "format": "%.0f" },
+      "defaults": { "Controller/DeadZone": "15" }
+    },
+    {
+      "id": "invert_x",
+      "label": "Invert Camera Horizontally",
+      "group": "Controller",
+      "in": "reforged",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Controller/InvertX": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Controller/InvertX": "1" }
+        }
+      ],
+      "defaults": { "Controller/InvertX": "0" }
+    },
+    {
+      "id": "invert_y",
+      "label": "Invert Camera Vertically",
+      "group": "Controller",
+      "in": "reforged",
+      "help": "In first-person view.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Controller/InvertY": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Controller/InvertY": "1" }
+        }
+      ],
+      "defaults": { "Controller/InvertY": "0" }
+    },
+    {
+      "id": "swap_sticks",
+      "label": "Swap Sticks",
+      "group": "Controller",
+      "in": "reforged",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Controller/SwapSticks": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Controller/SwapSticks": "1" }
+        }
+      ],
+      "defaults": { "Controller/SwapSticks": "0" }
+    }
+  ],
+  "saves": [
+    "{input:game}/saves"
+  ],
+  "folders": {
+    "saves": [
+      {
+        "path": "{input:game}/saves"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}"
+      }
+    ]
+  },
+  "exit_codes": { "13": "The swkotor.exe of Steam is encrypted: pick the one of GOG 1.03 too.", "14": "This swkotor.exe is not the one of GOG 1.03, the only one that can be converted.", "15": "The game is not in this folder, or swkotor.exe is missing." },
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": { "vulkan": "1.1" }
+    },
+    "linux": {
+      "glibc": "2.35",
+      "graphics": { "vulkan": "1.1" }
+    }
+  },
+  "looks": { "graphics": "vulkan" }
+}

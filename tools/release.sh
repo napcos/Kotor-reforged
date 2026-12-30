@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes what can be published: tools/release.sh linux | windows
-#   linux    build/KOTOR-Reforged-x86_64.AppImage    for glibc 2.35 (Ubuntu 22.04) and later ones; needs squashfs-tools
-#   windows  build/KOTOR-Reforged-Windows.zip        from Linux, with mingw-w64
+#   linux    build/KOTOR-Reforged-Linux-x64.AppImage    for glibc 2.35 (Ubuntu 22.04) and later ones; needs squashfs-tools
+#   windows  build/KOTOR-Reforged-Windows-x64.zip        from Linux, with mingw-w64
 # Both have the launcher and all that turns swkotor.exe of the player into kotor.img. Nothing in them comes from the game.
 set -e
 case $1 in linux | windows) ;; *) sed -n 2,5p "$0"; exit 1 ;; esac
@@ -64,6 +64,9 @@ mkdir -p "$out/reforged" "$out/converter/bin" "$out/converter/runtime" "$out/lic
 cp "$tools/nasm$end" "$tools/srw$end" "$out/converter/bin/"
 cp -r "$root/hints" "$out/converter/"
 cp -r "$root/runtime/x64" "$out/converter/runtime/"
+# A kotor.img made by another version of these is made again
+(cd "$root" && find tools/{prepare,convert,analyze,assemble,link}.py hints runtime/x64 third_party/srw -type f ! -name '*.pyc' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16) >"$out/converter/version"
+cp "$root/tools/release/recomplauncher.json" "$out/"
 mkdir "$out/converter/tools"; for f in prepare convert analyze assemble link; do cp "$root/tools/$f.py" "$out/converter/tools/"; done
 tar xzf "$build/get/python-$1.tar.gz" -C "$out/converter"
 python=$out/converter/python
@@ -80,9 +83,9 @@ if [ "$1" = linux ]; then $strip -o "$out/kotor-reforged" "$work/program/kotor-r
 if [ "$1" = windows ]; then
     cp "$work/sdl/x86_64-w64-mingw32/bin/SDL2.dll" "$out/"
     sed 's/$/\r/' "$root/tools/release/README-Windows.txt" >"$out/README.txt"
-    rm -f "$build/KOTOR-Reforged-Windows.zip"
-    (cd "$work" && python3 -m zipfile -c "$build/KOTOR-Reforged-Windows.zip" KOTOR-Reforged)
-    ls -l "$build/KOTOR-Reforged-Windows.zip"
+    rm -f "$build/KOTOR-Reforged-Windows-x64.zip"
+    (cd "$work" && python3 -m zipfile -c "$build/KOTOR-Reforged-Windows-x64.zip" KOTOR-Reforged)
+    ls -l "$build/KOTOR-Reforged-Windows-x64.zip"
 else
     mkdir "$out/lib"; cp "$work/sdl/sdl2dll/dll/libSDL2-2.0.so" "$out/lib/libSDL2-2.0.so.0"
     # The program can run on systems as old as Ubuntu 22.04
@@ -90,7 +93,7 @@ else
     cp "$root/tools/release/kotor-reforged.desktop" "$root/tools/release/kotor-reforged.png" "$out/"
     ln -s kotor-reforged.png "$out/.DirIcon"; ln -s kotor-reforged "$out/AppRun"
     mksquashfs "$out" "$work/files.squashfs" -root-owned -noappend -comp zstd -quiet
-    cat "$build/get/appimage-runtime" "$work/files.squashfs" >"$build/KOTOR-Reforged-x86_64.AppImage"
-    chmod +x "$build/KOTOR-Reforged-x86_64.AppImage"
-    ls -l "$build/KOTOR-Reforged-x86_64.AppImage"
+    cat "$build/get/appimage-runtime" "$work/files.squashfs" >"$build/KOTOR-Reforged-Linux-x64.AppImage"
+    chmod +x "$build/KOTOR-Reforged-Linux-x64.AppImage"
+    ls -l "$build/KOTOR-Reforged-Linux-x64.AppImage"
 fi

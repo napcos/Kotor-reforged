@@ -9,11 +9,13 @@ bool italian();                                 // chosen, or the one of the sys
 inline const char *say(const char *it, const char *en) { return italian() ? it : en; }
 
 // Next to the program, or in the folder of the user when that place cannot be written, as in an AppImage
-void places_start();
+// `data`, or the variable RECOMPLAUNCHER_DATA: another folder for them, "" without it
+void places_start(std::string data);
 const std::string &program_place();             // both end with a slash
 const std::string &user_place();
 std::vector<std::string> reforged_places();     // the folders `reforged` with files that we or the player add
 std::string find_image();                       // kotor.img; "" when it has to be made
+bool image_is_old();                            // made by another version of the converter
 bool is_game(const std::string &folder);
 std::string find_game();                        // the last one, or where GOG and Steam put it; ""
 void remember_game(const std::string &folder);
@@ -24,4 +26,12 @@ std::string quoted(const std::string &word);     // for a command line of Window
 // Runs a program without a window of its own, and gives each line that it writes
 int run_program(const std::vector<std::string> &words, void (*line)(const std::string &));
 
-std::string launcher(std::string folder);       // the folder to play in, or "" to leave
+// The game is another process of this program: it wants memory at fixed places, which the launcher may have taken.
+// Waits for its end and gives its code; -1 when it did not start
+int run_game(const std::string &folder);
+
+// Makes kotor.img without a window, for other launchers. Writes lines "progress 0.5 text". 0 when it is done,
+// 13 for the encrypted program of Steam, 14 for one that is not GOG 1.03, 15 without the game, 1 for the rest
+int prepare_game(const std::string &folder, const std::string &exe);
+
+void launcher(std::string folder);              // stays open during the game

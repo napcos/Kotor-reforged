@@ -58,11 +58,19 @@ static bool writable(const std::string &folder) {
     remove(name.c_str());
     return true;
 }
-void places_start() {
+void places_start(std::string data) {
+    if (const char *d = SDL_getenv("RECOMPLAUNCHER_DATA"); d && data.empty()) data = d;
     if (char *p = SDL_GetBasePath()) { program = p; SDL_free(p); }
     user = program;
     if (getenv("APPIMAGE") || !writable(program))
         if (char *p = SDL_GetPrefPath(nullptr, "kotor-reforged")) { user = p; SDL_free(p); }
+    if (!data.empty()) {
+        std::error_code e;
+        fs::create_directories(data, e);
+        data = fs::absolute(data, e).string() + "/";
+        if (writable(data)) { user = data; SDL_setenv("RECOMPLAUNCHER_DATA", data.c_str(), 1); }      // for the process of the game too
+        else note("cannot write in %s", data.c_str());
+    }
     memory_read();
 }
 std::vector<std::string> reforged_places() {
@@ -75,8 +83,17 @@ std::vector<std::string> reforged_places() {
 std::string find_image() {
     if (const char *i = getenv("KOTOR_IMAGE")) return i;
     std::error_code e;
-    for (const std::string &p : {program, user}) if (fs::exists(p + "kotor.img", e)) return p + "kotor.img";
+    for (const std::string &p : {user, program}) if (fs::exists(p + "kotor.img", e)) return p + "kotor.img";
     return "";
+}
+static std::string first_line(const std::string &file) {
+    char line[256] = {};
+    if (FILE *f = fopen(file.c_str(), "r")) { if (fgets(line, sizeof line, f)) line[strcspn(line, "\r\n")] = 0; fclose(f); }
+    return line;
+}
+bool image_is_old() {
+    const std::string mine = first_line(program + "converter/version"), its = first_line(find_image() + ".version");
+    return !mine.empty() && !its.empty() && mine != its;
 }
 
 bool is_game(const std::string &folder) { std::error_code e; return !folder.empty() && fs::exists(fs::path(folder) / "chitin.key", e); }
@@ -153,7 +170,30 @@ int run_program(const std::vector<std::string> &words, void (*line)(const std::s
     CloseHandle(p.hProcess); CloseHandle(p.hThread);
     return int(code);
 }
+int run_game(const std::string &folder) {
+    char self[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, self, sizeof self);
+    std::string command = quoted(self) + " " + quoted(folder);
+    STARTUPINFOA i{};
+    i.cb = sizeof i;
+    PROCESS_INFORMATION p{};
+    if (!CreateProcessA(self, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &i, &p)) return -1;
+    AllowSetForegroundWindow(p.dwProcessId);
+    WaitForSingleObject(p.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(p.hProcess, &code);
+    CloseHandle(p.hProcess); CloseHandle(p.hThread);
+    return int(code);
+}
 #else
+int run_game(const std::string &folder) {
+    char name[] = "kotor-reforged", *list[] = {name, const_cast<char *>(folder.c_str()), nullptr};
+    const pid_t child = fork();
+    if (!child) { execv("/proc/self/exe", list); _exit(127); }
+    int code = 0;
+    if (child < 0 || waitpid(child, &code, 0) != child) return -1;
+    return WIFEXITED(code) ? WEXITSTATUS(code) : 128 + WTERMSIG(code);
+}
 static std::string answer(const std::string &command) {
     char text[4096] = {};
     FILE *p = popen(command.c_str(), "r");

@@ -7,14 +7,28 @@ The original x86 code is translated once, ahead of time, into x64 code; there is
 
 This is a fan project, not affiliated with the owners of the game. **You need your own copy of the game**: this repository holds no game files and no code generated from them.
 
+**Runs on**: Linux, Steam Deck (SteamOS), Windows 10 and 11, Wine and Proton. **With the files of**: GOG and Steam. What was tested, and where, is under [State](#state).
+
+## The launcher
+
+<p align="center"><img src="launcher.png" alt="The launcher, with the video settings" width="800"></p>
+
+`kotor-reforged` opens on a launcher, in English and Italian, for mouse, keyboard or controller:
+
+- **Game**: finds the folder of the game (GOG or Steam) or asks for it, and chooses the language of the launcher.
+- **Video**: resolution, full screen, size of text and icons, antialiasing, anisotropic filtering, V-Sync, effects, shadows, grass, textures, brightness.
+- **Sound**: the echo of rooms.
+- **Controller**: PlayStation, Xbox or Steam button names, sticks, camera, and a command for every button.
+- **Play**: the first time it converts your `swkotor.exe`, showing how far it is, then starts the game. The launcher stays open while you play: when you close the game you can change the settings and play again. If you close the launcher, the game goes on.
+
 ## What it adds
 
-- Full screen at the resolution of the monitor, wide screens included, with the scene wider instead of stretched. The resolution can be chosen in the game options.
+- Full screen at the resolution of the monitor, wide screens included (16:9, 16:10 and wider), with the scene wider instead of stretched. The resolution can be chosen in the game options.
 - A Vulkan renderer written for this project, in place of the old OpenGL drivers.
 - The advanced graphics options of the game: antialiasing 2x and 4x, frame buffer effects, soft shadows.
 - A smaller interface during play, with a size of your choice, and sharp text at high resolutions.
 - A new logo in the main menu and, if you add one, a sharp wide picture at the start.
-- A launcher, in English and Italian, that finds the game or asks for its folder, with the settings of the picture, the sound and the controller. The first time, it converts your `swkotor.exe` by itself.
+- The [launcher](#the-launcher) above, and support for [RecompLauncher](#recomplauncher).
 - Controllers: PlayStation, Xbox and all the others that SDL knows. Sticks drive the analog movement and camera that the PC game kept from the Xbox, menus and dialogues work without a mouse, and every button can be changed.
 - The echo of rooms: the original has one of 23 echoes for each room, but only for EAX sound cards. Here it is computed by the program, on any computer.
 - Native Linux and 64-bit Windows programs that share the same converted code.
@@ -28,21 +42,40 @@ The game is playable. Tested with the GOG 1.03 executable:
 - **Hardware**: 1920x1080 at 144 frames a second on a real graphics card, on Linux with Wine. The native Linux program was tested with software Vulkan only.
 - **Windows**: tested with Wine and with Proton (GE-Proton 10-25), not yet on a real Windows, where only the build of the program was checked (`.github/workflows/build.yml`); the conversion was run on Linux and in Wine, with the same result to the byte.
 - **Controllers**: tried with a pretended one only (`KOTOR_PAD`), not with real hardware. Steam Controller and Steam Deck: through Steam, which shows them as an Xbox controller.
+- **Steam Deck**: the AppImage is made for systems like SteamOS, and launcher and game were tried at the 1280x800 of its screen, on a computer. Not yet on a real Steam Deck.
+- **RecompLauncher**: `recomplauncher.json` follows its schema, and its commands were run by hand; not yet from RecompLauncher itself.
 - **Steam and GOG**: the program plays with the files of either. It never reads the original `swkotor.exe`, so the encrypted one of Steam is no obstacle and is left as it is. Only *making* `kotor.img` needs the GOG 1.03 executable, because the encrypted one cannot be converted.
 - **Antialiasing**: seen at 4x. 2x follows the same path, but the software Vulkan used for the tests does not have it.
 
 ## Running
 
-| Linux | Windows, Wine, Proton |
+| Linux, Steam Deck | Windows, Wine, Proton |
 | --- | --- |
-| `KOTOR-Reforged-x86_64.AppImage`: make it executable and start it (glibc 2.35 or later: Ubuntu 22.04, Debian 12, Arch, Fedora, SteamOS) | `KOTOR-Reforged-Windows.zip`: extract it all and start `kotor-reforged.exe` |
+| `KOTOR-Reforged-Linux-x64.AppImage`: make it executable and start it (glibc 2.35 or later: Ubuntu 22.04, Debian 12, Arch, Fedora, SteamOS) | `KOTOR-Reforged-Windows-x64.zip`: extract it all and start `kotor-reforged.exe` |
 
 Choose the folder of the game, if it was not found already, and press Play. The first time, the `swkotor.exe` in that folder is converted: it takes a minute or two and 2 GB of memory, and makes `kotor.img`. This file is made from your copy of the game: **do not give it to others**.
 
 With the files of Steam, the launcher asks for the `swkotor.exe` of GOG, only for this step.
 
-`kotor.img`, the log and the name of the folder of the game are kept next to the program, or in `~/.local/share/kotor-reforged` with the AppImage. `kotor-reforged FOLDER` starts the game in that folder without the launcher.
+`kotor.img`, the log and the name of the folder of the game are kept next to the program, or in `~/.local/share/kotor-reforged` with the AppImage.
 A graphics card with Vulkan 1.1 and BC texture compression is needed.
+
+### Steam Deck
+
+In desktop mode, copy the AppImage to the Deck, make it executable (Properties, Permissions) and add it to Steam with "Add a Non-Steam Game". From then on it starts in gaming mode too. Leave the controller on a gamepad layout in Steam: the game sees it as an Xbox controller, and launcher, menus and game work with it.
+
+### RecompLauncher
+
+The packages hold a [`recomplauncher.json`](tools/release/recomplauncher.json) for [RecompLauncher](https://github.com/elripalda/RecompLauncher): it asks for the folder of the game, converts `swkotor.exe`, shows our settings on the page of the game and starts it without our launcher. With the files of Steam it also needs the `swkotor.exe` of GOG 1.03.
+
+### Command line
+
+| Option | Effect |
+| --- | --- |
+| `--game FOLDER`, or only `FOLDER` | starts the game in that folder, without the launcher |
+| `--data FOLDER` | keeps `kotor.img`, the logs and our own notes in that folder. The variable `RECOMPLAUNCHER_DATA` does the same |
+| `--prepare` | with `--game`, makes `kotor.img` without a window and ends. It writes lines such as `progress 0.45 Converting swkotor.exe`. Codes: 0 done, 13 encrypted `swkotor.exe` of Steam, 14 not the one of GOG 1.03, 15 no game in the folder, 1 other errors |
+| `--program FILE` | with `--prepare`, a `swkotor.exe` that is not in the folder of the game |
 
 ### Settings
 

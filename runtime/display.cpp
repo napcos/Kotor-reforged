@@ -42,6 +42,8 @@ const Display &display() {
             d.game_height = lines; d.game_width = (d.width * lines + d.height / 2) / d.height;
             if (d.game_width < 800) { d.game_width = 800; d.game_height = (d.height * 800 + d.width / 2) / d.width; }
         }
+        // 1280 wide and neither 960 nor 1024 high, as on any 16:10 screen, the original finds no file for its tooltips and stops at the start
+        if (d.game_width == 1280 && d.game_height != 960 && d.game_height != 1024) d.game_width++;
         note("screen %dx%d%s, for the game %dx%d", d.width, d.height, d.full ? ", full" : "", d.game_width, d.game_height);
         return d;
     }();

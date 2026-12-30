@@ -96,10 +96,9 @@ bool PadSettings::write() const {
 }
 
 // ---- The controller
-static SDL_GameController *open_now;
+static SDL_GameController *open_now; static int count = -1;       // of what was connected
 static void look_for_one() {
     if (open_now && !SDL_GameControllerGetAttached(open_now)) { note("controller gone"); SDL_GameControllerClose(open_now); open_now = nullptr; }
-    static int count = -1;
     const int now = SDL_NumJoysticks();
     if (open_now || now == count) return;           // a new one is tried once
     count = now;
@@ -137,6 +136,13 @@ void pad_start() {
     SDL_SetHint("SDL_JOYSTICK_HIDAPI_STEAM", "1");      // the first Steam Controller also without Steam
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER)) { note("no controllers: %s", SDL_GetError()); return; }
     pretend_start();
+}
+void pad_stop() {
+    if (open_now) SDL_GameControllerClose(open_now);
+    if (pretended) SDL_JoystickClose(pretended);
+    if (orders) fclose(orders);
+    open_now = nullptr; pretended = nullptr; orders = nullptr; count = -1;
+    if (SDL_WasInit(SDL_INIT_GAMECONTROLLER)) SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
 }
 std::string pad_name() { const char *n = open_now ? SDL_GameControllerName(open_now) : nullptr; return n ? n : open_now ? "Controller" : ""; }
 PadLabels pad_type() {
