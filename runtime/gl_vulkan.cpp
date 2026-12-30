@@ -701,18 +701,18 @@ static void put_vertices(Context &x, u32 mode, const std::vector<Vertex> &v, con
     draw(x, h, in, t, &n, VK_INDEX_TYPE_UINT32, u32(made.size()), 0);
 }
 // The pictures behind the menus are made for 4:3. On a wider screen the picture keeps its shape in the middle,
-// and what is near its sides goes on, turned as in a mirror, to the sides of the screen.
+// and what is near its sides goes on, turned as in a mirror, to the sides of the screen. On a taller one, above and below.
 static bool widen(const Context &x, const std::vector<Vertex> &v, const Texture *t, std::vector<Vertex> &out) {
     if (v.size() != 4 || !t || t->level[0][0].data.empty() || !x.window) return false;
     Target &s = *target_of(x.window);
-    const float middle = float(s.game_height) * 4 / 3 / float(s.game_width);     // how much of the width 4:3 takes
+    const float middle = float(s.game_height) * 4 / 3 / float(s.game_width);     // how much of the width 4:3 takes; more than 1: too tall
     const i32 *view = x.s.viewport;         // the whole screen, or a panel as high as the screen in its middle: the main menu
     const bool whole = !view[0] && !view[1] && view[2] == i32(s.game_width) && view[3] == i32(s.game_height);
     if (!whole) {
         float w[4];
         seen_at(s, view, w);
-        if (std::abs(w[1]) > 2 || std::abs(w[3] - float(s.game_height)) > 4) return false;
-        if (std::abs(w[2] * 3 - w[3] * 4) > 12 || std::abs(w[0] * 2 + w[2] - float(s.game_width)) > 4) return false;
+        if ((std::abs(w[1]) > 2 || std::abs(w[3] - float(s.game_height)) > 4) && (std::abs(w[0]) > 2 || std::abs(w[2] - float(s.game_width)) > 4)) return false;
+        if (std::abs(w[2] * 3 - w[3] * 4) > 12 || std::abs(w[0] * 2 + w[2] - float(s.game_width)) > 4 || std::abs(w[1] * 2 + w[3] - float(s.game_height)) > 4) return false;
     }
     const Matrix m = x.projection.back() * x.modelview.back();
     if (m.m[3] || m.m[7] || m.m[11]) return false;                               // seen in perspective
@@ -728,14 +728,15 @@ static bool widen(const Context &x, const std::vector<Vertex> &v, const Texture 
         s.zoom = std::min(float(s.game_height) / 600, float(s.game_width) / 800);
         static int told; if (told++ < 2) note("a menu: picture %ux%u", image.width, image.height);
     }
-    if (middle > 0.98f) return false;
-    float low_x = v[0].v[0][0], high_x = low_x;
-    for (const Vertex &p : v) { low_x = std::min(low_x, p.v[0][0]); high_x = std::max(high_x, p.v[0][0]); }
-    const float side = (1 - middle) / 2, shown = std::min(side / middle, 0.09f);      // no more, or parts of the picture are seen twice
+    if (middle > 0.98f && middle < 1.02f) return false;
+    const int k = middle > 1;                // the direction with too much room: across or down
+    float at_0 = 0, at_1 = 0;
+    for (const Vertex &p : v) (p.v[3][k] > 0.5f ? at_1 : at_0) = p.v[0][k];
+    const float taken = k ? 1 / middle : middle, side = (1 - taken) / 2, shown = std::min(side / taken, 0.09f);      // no more, or parts of the picture are seen twice
     const float place[4] = {0, side, 1 - side, 1}, picture[4][2] = {{shown, 0}, {0, 1}, {1, 1 - shown}, {}};
     for (int q = 0; q < 3; q++) for (Vertex p : v) {
-        const int right = p.v[3][0] > 0.5f;
-        p.v[0][0] = low_x + (high_x - low_x) * place[q + right]; p.v[3][0] = picture[q][right];
+        const int far_end = p.v[3][k] > 0.5f;
+        p.v[0][k] = at_0 + (at_1 - at_0) * place[q + far_end]; p.v[3][k] = picture[q][far_end];
         out.push_back(p);
     }
     return true;
