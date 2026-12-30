@@ -1,0 +1,6 @@
+# Values in the data that equal the address of a function but are something else
+74c540   # bytes 10 20 40 00 of a table
+75a214   # character types of the C library
+75e570   # character types of the C library
+75e778   # character types of the C library
+75e878   # character types of the C library

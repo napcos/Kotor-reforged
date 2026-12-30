@@ -1,0 +1,20 @@
+build/
+build-*/
+__pycache__/
+*.pyc
+
+# Game files and anything generated from them
+*.exe
+*.EXE
+*.dll
+*.DLL
+*.bin
+*.BIN
+*.o
+*.obj
+*.elf
+*.iso
+/original/
+/assets/
+/generated/
+/output/

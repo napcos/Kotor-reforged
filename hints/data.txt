@@ -1,0 +1,3 @@
+# Data inside .text that looks like code: start end (hexadecimal, end not included)
+5e40c0 5e50c0   # DirectInput: objects of the keyboard (c_dfDIKeyboard)
+5e50d0 5e5140   # DirectInput: objects of the mouse (c_dfDIMouse)
