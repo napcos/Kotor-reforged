@@ -17,11 +17,11 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 
 The game is playable. Tested with the GOG 1.03 executable:
 
-- **Play**: new game, character creation, dialogues, movement, inventory, combat, experience, loot, saving and loading. The 97 areas of the game were opened one after the other; the story was not played from start to end.
+- **Play**: new game, character creation, dialogues, movement, inventory, combat, experience, loot, saving and loading. All 97 areas of the game were opened; the story was not played from start to end.
 - **Hardware**: 1920x1080 at 144 frames a second on a real graphics card, on Linux with Wine. The native Linux program was tested with software Vulkan only.
 - **Windows**: tested with Wine and with Proton (GE-Proton 10-25), not yet on a real Windows.
 - **Missing**: gamepads, the echo of rooms.
-- **Steam**: the game *files* of a Steam copy are the same, but its `swkotor.exe` is encrypted and `tools/convert.py` cannot read it. Making `kotor.img` needs the GOG executable for now.
+- **Steam and GOG**: the program plays with the files of either. It never reads the original `swkotor.exe`, so the encrypted one of Steam is no obstacle and is left as it is. Only *making* `kotor.img` needs the GOG 1.03 executable, because `tools/convert.py` cannot read the encrypted one.
 
 ## Running
 

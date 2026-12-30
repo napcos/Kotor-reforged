@@ -193,13 +193,13 @@ struct Frame {
 };
 static Frame frames[2];
 static u32 number = 0;
-static bool open, sent[2];
+static bool recording, sent[2];
 static Target *active;              // the target of the render pass that is open
 static Frame &frame() { return frames[number & 1]; }
 u32 frame_number() { return number; }
 
 static void begin() {
-    if (open) return;
+    if (recording) return;
     Frame &f = frame();
     if (!f.pool) {
         VkCommandPoolCreateInfo p{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr, 0, gpu.family};
@@ -226,7 +226,7 @@ static void begin() {
     f.set_pool = 0; f.sets_used = 0;
     VkCommandBufferBeginInfo b{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
     check(vkBeginCommandBuffer(f.c, &b), "vkBeginCommandBuffer");
-    open = true;
+    recording = true;
 }
 void later(std::function<void()> f) { begin(); frame().after.push_back(std::move(f)); }
 Slice stream(u32 size, u32 align) {
@@ -277,7 +277,7 @@ VkCommandBuffer commands() {
     return frame().c;
 }
 VkCommandBuffer drawing(Target &t) {
-    if (open && active == &t) return frame().c;
+    if (recording && active == &t) return frame().c;
     VkCommandBuffer c = commands();
     VkRenderPassBeginInfo b{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, nullptr, gpu.pass, t.buffer, {{0, 0}, {t.width, t.height}}, 0, nullptr};
     vkCmdBeginRenderPass(c, &b, VK_SUBPASS_CONTENTS_INLINE);
@@ -291,11 +291,11 @@ static void submit(VkSemaphore wait, VkSemaphore signal) {
     VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, wait != nullptr, &wait, &stage, 1, &c, signal != nullptr, &signal};
     check(vkQueueSubmit(gpu.queue, 1, &s, frame().fence), "vkQueueSubmit");
     sent[number & 1] = true;
-    open = false;
+    recording = false;
     number++;
 }
-void flush(bool wait) { if (open) submit(nullptr, nullptr); if (wait) check(vkDeviceWaitIdle(gpu.device), "vkDeviceWaitIdle"); }
-void relieve() { if (open && frame().total > (96u << 20)) flush(false); }
+void flush(bool wait) { if (recording) submit(nullptr, nullptr); if (wait) check(vkDeviceWaitIdle(gpu.device), "vkDeviceWaitIdle"); }
+void relieve() { if (recording && frame().total > (96u << 20)) flush(false); }
 
 // ---- Windows
 static std::map<SDL_Window *, Target> targets;
