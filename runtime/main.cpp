@@ -15,6 +15,7 @@ int main(int argc, char **argv) {
     char *base = SDL_GetBasePath();
     std::string image = getenv("KOTOR_IMAGE") ? getenv("KOTOR_IMAGE") : std::string(base ? base : "") + "kotor.img";
     SDL_free(base);
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");      // Ctrl+C ends the program
     memory_start();
     u32 entry;
     image_load(image.c_str(), entry);

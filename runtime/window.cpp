@@ -12,7 +12,7 @@ struct Rect { i32 left, top, right, bottom; };
 struct Point { i32 x, y; };
 
 namespace {
-struct Window { SDL_Window *sdl = nullptr; u32 procedure = 0, style = 0, ex_style = 0, user = 0; Rect place{}; std::string title; bool shown = false; };
+struct Window { SDL_Window *sdl = nullptr; u32 procedure = 0, style = 0, ex_style = 0, user = 0; Rect place{}; std::string title; bool shown = false, active = false; };
 std::map<std::string, u32> classes;
 std::map<u32, Window> windows;
 u32 next_window = 0x10010, main_window;
@@ -84,12 +84,19 @@ void input_poll() {
     while (SDL_PollEvent(&e)) switch (e.type) {
         case SDL_QUIT: post(main_window, 0x10); break;
         case SDL_WINDOWEVENT:
-            if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) { post(main_window, 0x1c, 1); post(main_window, 0x06, 1); post(main_window, 0x07); }
-            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        {   // only a real change of the window in use: the game also opens and closes windows itself
+            Window *w = find(main_window);
+            if (!w || !w->shown || e.window.windowID != SDL_GetWindowID(w->sdl)) break;
+            bool gained = e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED;
+            if ((!gained && e.window.event != SDL_WINDOWEVENT_FOCUS_LOST) || w->active == gained) break;
+            w->active = gained;
+            if (gained) { post(main_window, 0x1c, 1); post(main_window, 0x06, 1); post(main_window, 0x07); }
+            else {
                 for (int i = 0; i < 256; i++) if (key_state[i]) { key_state[i] = 0; record(false, u32(i), 0); }
                 post(main_window, 0x08); post(main_window, 0x06, 0); post(main_window, 0x1c, 0);
             }
             break;
+        }
         case SDL_KEYDOWN: case SDL_KEYUP: {
             const Key *k = key_of(e.key.keysym.scancode);
             if (!k) break;
@@ -154,7 +161,7 @@ static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 s
     u32 bad = send(id, 0x01, 0, create);
     guest_free(create);
     if (bad == 0xffffffff) return 0;
-    if (style & 0x10000000) { SDL_ShowWindow(n.sdl); windows[id].shown = true; send(id, 0x1c, 1, 0); send(id, 0x06, 1, 0); send(id, 0x07, 0, 0); }
+    if (style & 0x10000000) { SDL_ShowWindow(n.sdl); windows[id].shown = windows[id].active = true; send(id, 0x1c, 1, 0); send(id, 0x06, 1, 0); send(id, 0x07, 0, 0); }
     return id;
 }
 static u32 win_DestroyWindow(u32 h) {
@@ -163,6 +170,7 @@ static u32 win_DestroyWindow(u32 h) {
     send(h, 0x02, 0, 0);
     SDL_DestroyWindow(w->sdl);
     windows.erase(h);
+    { std::lock_guard<std::recursive_mutex> g(lock); queue.erase(std::remove_if(queue.begin(), queue.end(), [&](const Message &m) { return m.window == h; }), queue.end()); }
     if (main_window == h) main_window = windows.empty() ? 0 : windows.rbegin()->first;
     return 1;
 }
@@ -176,7 +184,7 @@ static u32 win_ShowWindow(u32 h, i32 how) {
     bool was = w->shown;
     w->shown = how != 0;
     if (how) SDL_ShowWindow(w->sdl); else SDL_HideWindow(w->sdl);
-    if (how && !was) { send(h, 0x1c, 1, 0); send(h, 0x06, 1, 0); send(h, 0x07, 0, 0); }
+    if (how && !was) { w->active = true; send(h, 0x1c, 1, 0); send(h, 0x06, 1, 0); send(h, 0x07, 0, 0); }
     return was;
 }
 static void resize(u32 h, i32 x, i32 y, i32 cx, i32 cy, bool move, bool size) {

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <unordered_map>
 #include <mutex>
+#include <regex>
 #include <set>
 #include <vector>
 #ifdef _WIN32
@@ -30,7 +31,11 @@ bool logging;
 namespace {
 constexpr u32 STUBS = 0x20000000, COMMON = 0x2000f000, BACK = 0x2000f100, FS_READ = 0x2000f200, FS_WRITE = 0x2000f300, POINTERS = 0x2000ff00;
 constexpr u32 MAX_IMPORTS = (COMMON - STUBS) / 16;
-struct Entry { std::string name; Handler handler; };
+struct Entry { std::string name; Handler handler; bool trace; };
+bool traced(const std::string &name) {  // KOTOR_TRACE is a pattern for the names to show
+    static const char *pattern = getenv("KOTOR_TRACE");
+    return pattern && std::regex_search(name, std::regex(pattern));
+}
 std::vector<Entry> imports;             // index is the place of the stub
 std::vector<std::pair<u32, u32>> labels;
 u32 text_start, text_size;
@@ -137,7 +142,7 @@ u32 import_dynamic(const char *name, Handler handler) {
     std::lock_guard<std::mutex> l(lock);
     for (size_t i = 0; i < imports.size(); i++) if (imports[i].name == name) return STUBS + 16 * u32(i);
     if (imports.size() >= MAX_IMPORTS) stop("too many imports");
-    imports.push_back({name, handler});
+    imports.push_back({name, handler, traced(name)});
     return STUBS + 16 * u32(imports.size() - 1);
 }
 u32 import_address(const char *name) {
@@ -149,10 +154,12 @@ extern "C" void guest_dispatch(Guest *g, u32 index) {
     Entry &e = imports[index];
     static std::set<u32> seen;
     if (e.handler) {
-        static const bool all = getenv("KOTOR_TRACE");
-        if (all) note("%s (%x %x %x %x) from %s", e.name.c_str(), at<u32>(g->esp)[1], at<u32>(g->esp)[2], at<u32>(g->esp)[3], at<u32>(g->esp)[4], where(*at<u32>(g->esp)).c_str());
+        const bool show = e.trace;
+        static const bool stack = getenv("KOTOR_STACK");
+        if (show && stack) backtrace(g->esp);
+        if (show) note("%s (%x %x %x %x) from %s", e.name.c_str(), at<u32>(g->esp)[1], at<u32>(g->esp)[2], at<u32>(g->esp)[3], at<u32>(g->esp)[4], where(*at<u32>(g->esp)).c_str());
         e.handler(*g);
-        if (all) note("   = %x", g->eax);
+        if (show) note("   = %x", g->eax);
         return;
     }
     size_t sign = e.name.rfind('@');
@@ -180,7 +187,7 @@ void image_load(const char *path, u32 &entry) {
         std::string name; int c;
         while ((c = fgetc(f)) > 0) name += char(c);
         auto it = known().find(name);
-        imports.push_back({name, it == known().end() ? nullptr : it->second});
+        imports.push_back({name, it == known().end() ? nullptr : it->second, traced(name)});
     }
     labels.resize(h[8]);
     read(labels.data(), 8 * size_t(h[8]));

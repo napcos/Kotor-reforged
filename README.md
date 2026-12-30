@@ -11,10 +11,11 @@ Non si può ancora giocare. Fatto finora, sull'eseguibile GOG 1.03:
 
 - Tutto il codice (circa 24.000 funzioni) è convertito in x64 e collegato in `kotor.img`, uguale per Linux e Windows.
 - `runtime` sostituisce Windows per il programma convertito: file, memoria, thread, finestra, tastiera, mouse, eccezioni e OpenGL, con SDL 2.
-- Senza i file del gioco, il programma si avvia su Linux e, con Wine, nella versione Windows: apre la finestra, prepara la grafica e poi si ferma perché mancano i dati.
+- Con i dati del gioco si arriva al menu principale su Linux e, con Wine, nella versione Windows. Funzionano mouse, Opzioni e l'inizio della creazione del personaggio; la tastiera è stata provata solo su Linux e solo con Esc. L'ingresso nel gioco non è stato provato.
+- Con `Use Small Fonts=0` e senza `patch.erf`, quattro voci del menu non si vedono: il carattere grande è alto 16 punti e il riquadro 14. Con `Use Small Fonts=1` si vedono tutte. Resta da provare con `patch.erf`, che il gioco cerca all'avvio.
 - La grafica passa da Vulkan tramite Zink, il driver di Mesa che traduce OpenGL. Non è ancora un motore Vulkan scritto apposta.
 
-Mancano audio (`mss32`), filmati (`binkw32`), joystick, schermo intero e ogni prova con i dati del gioco. L'eseguibile Steam è cifrato e non è ancora supportato. La versione Windows non è stata provata su un vero Windows.
+Mancano audio (`mss32`), filmati (`binkw32`), joystick e schermo intero. L'eseguibile Steam è cifrato e non è ancora supportato. La versione Windows non è stata provata su un vero Windows.
 
 `tools/compare.py` esegue ogni funzione, originale e convertita, con gli stessi valori casuali: ne risultano diverse circa 16 per prova. Molte si fermano presto con valori casuali, quindi il confronto non copre tutto il codice.
 
@@ -35,7 +36,7 @@ Per Windows si compila da Linux con mingw-w64 e il pacchetto di sviluppo mingw d
 cmake -B build/windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw.cmake -DSDL2_DIR=.../lib/cmake/SDL2
 ```
 
-`KOTOR_LOG=1` scrive che cosa fa il programma, `KOTOR_TRACE=1` anche ogni chiamata, `KOTOR_TEST=1` prova le eccezioni all'avvio, `KOTOR_OPENGL=1` usa il driver OpenGL del sistema.
+`KOTOR_LOG=1` scrive che cosa fa il programma, `KOTOR_TRACE=Window|Message` anche le chiamate con quei nomi, `KOTOR_TEST=1` prova le eccezioni all'avvio, `KOTOR_OPENGL=1` usa il driver OpenGL del sistema.
 Le cartelle `build/` contengono codice derivato dal gioco: non pubblicarle.
 
 ## Cartelle
