@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert swkotor.exe: find its code, run SRW, assemble, and link for the tests.
+"""Convert swkotor.exe: find its code, run SRW, assemble, link, and pack it as kotor.img for the runtime.
 
 Usage: convert.py swkotor.exe FOLDER [-f elf64|win64]
 FOLDER is created if needed. It will hold code generated from the game: never publish it.
@@ -78,6 +78,7 @@ for n in re.findall(r"^CALL ([A-Za-z_]\w*)$", text, re.M):
 step("assembling")
 tool("assemble.py", out, "-f", args.f)
 if args.f == "elf64":
-    step("linking for the tests")
+    step("linking")
     tool("link_test.py", exe, out)
+    tool("pack.py", out)
 step("done")

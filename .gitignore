@@ -13,6 +13,7 @@ __pycache__/
 *.o
 *.obj
 *.elf
+*.img
 *.iso
 /original/
 /assets/

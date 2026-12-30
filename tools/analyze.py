@@ -262,15 +262,41 @@ class Analysis:
                     pointer(table + 16 * j + 12)
         return funcs, count
 
+    def scope_tables(self):
+        """Tables of the functions with __try: push size; push table; call __SEH_prolog. The filter of
+        an entry can look like text (705a75 is "uZp"), so read them by their form."""
+        im, funcs, count = self.im, set(), 0
+        prolog = im.text.find(bytes.fromhex("68588470006 4a100000000".replace(" ", "")))
+        if prolog < 0:
+            return funcs, count
+        prolog += im.lo
+        for p in range(5, len(im.text) - 5):
+            if im.text[p] != 0xe8 or im.lo + p + 5 + struct.unpack_from("<i", im.text, p + 1)[0] != prolog or im.text[p - 5] != 0x68:
+                continue
+            table, n = struct.unpack_from("<I", im.text, p - 4)[0], 0
+            count += 1
+            while True:
+                level, test, handler = (im.dword(table + 12 * n + 4 * k) for k in range(3))
+                if not (level == 0xffffffff or level < n) or not im.is_code(handler) or test and not im.is_code(test):
+                    break
+                for k, v in ((1, test), (2, handler)):
+                    if v:
+                        self.relocs[table + 12 * n + 4 * k] = v
+                        funcs.add(v)
+                n += 1
+            if not n:
+                sys.exit("cannot read the exception table at %x" % table)
+        return funcs, count
+
     def after_function(self, v):
         """Padding or a return right before it, and not a short text such as "pth" in the data."""
         p = v - self.im.lo
         return v % 16 == 0 and self.im.text[p - 1] in (0x90, 0xcc, 0xc3)
 
     def plausible(self, v):
-        """Is this the start of a function: after padding, or after the end of known code?"""
+        """Is this the start of a function: after padding, after the end of known code, or push ebp; mov ebp, esp?"""
         p = v - self.im.lo
-        return v % 16 == 0 or p == 0 or self.im.text[p - 1] in (0x90, 0xcc, 0xc3) or bool(self.used[p - 1])
+        return self.im.text[p:p + 3] == b"\x55\x8b\xec" or v % 16 == 0 or p == 0 or self.im.text[p - 1] in (0x90, 0xcc, 0xc3) or bool(self.used[p - 1])
 
     def gaps(self):
         out, n, p = [], len(self.used), 0
@@ -312,6 +338,8 @@ def main():
     an.explore(seeds)
     from_data, eh_count = an.exception_tables()
     eh_code = len(from_data)
+    scope_code, scope_count = an.scope_tables()
+    from_data |= scope_code
     an.explore(sorted(from_data))
     while True:
         new = an.read_tables()
@@ -361,15 +389,18 @@ def main():
     for name, wanted in (("fixup_interpret_as_code.sci", 1), ("fixup_do_not_interpret_as_code.sci", 0)):
         with open(out / name, "w") as f:
             f.writelines("loc_%X\n" % v for v in sorted(targets) if an.start[v - im.lo] == wanted)
+    # an address that the code uses, and that is neither code nor a table, must be a mistake
+    tables = {v for a, v in an.relocs.items() if a not in an.immediates}
+    lost = sorted(v for v in targets if not an.used[v - im.lo] and v not in tables)
     midcode = sorted({v for v in an.relocs.values() if im.is_code(v) and an.used[v - im.lo] == 1 and not an.start[v - im.lo]})
     rep = {
         "version": VERSIONS[digest], "instructions": sum(an.start), "text": len(im.text),
         "code_bytes": an.used.count(1), "table_bytes": an.used.count(2), "padding_bytes": padding,
         "unknown_bytes": unknown, "functions": len(funcs), "jump_tables": len(an.tables), "exception_tables": eh_count,
-        "exception_code": eh_code,
+        "exception_code": eh_code, "try_tables": scope_count, "try_code": len(scope_code),
         "relocations": len(an.relocs), "to_code": sum(im.is_code(v) for v in an.relocs.values()),
         "suspect_constants": len(an.suspect), "conflicts": len(an.conflicts), "undecodable": len(an.bad),
-        "mid_instruction_targets": len(midcode), "numbers": len(numbers), "texts": len(an.texts), "odd_pointers": len(an.odd), "unexplained_data_pointers": len(left),
+        "mid_instruction_targets": len(midcode), "lost_targets": len(lost), "lost_list": ["%x" % v for v in lost], "numbers": len(numbers), "texts": len(an.texts), "odd_pointers": len(an.odd), "unexplained_data_pointers": len(left),
         "unknown_list": [["%x" % a, n] for a, n in sorted(unknown_list, key=lambda x: -x[1])[:200]],
         "branch_conflicts": ["%x" % a for a in sorted(set(an.conflicts) & an.reached)], "conflict_list": ["%x" % a for a in an.conflicts[:200]], "bad_list": ["%x" % a for a in an.bad[:200]],
         "number_list": ["%x" % a for a in numbers], "text_list": ["%x" % a for a in sorted(an.texts)], "odd_list": [["%x" % a, "%x" % v] for a, v in sorted(an.odd.items())], "mid_list": ["%x" % a for a in midcode[:200]],

@@ -9,31 +9,40 @@ Progetto amatoriale, non affiliato ai titolari del gioco. Serve la propria copia
 
 Non si può ancora giocare. Fatto finora, sull'eseguibile GOG 1.03:
 
-- `tools/analyze.py` trova il codice, le tabelle e gli indirizzi (circa 24.000 funzioni). Restano 16.991 byte non classificati, lo 0,5% del codice.
-- SRW converte tutto il programma in assembly x64, che si assembla senza errori come ELF e come oggetto Windows.
-- I dati coincidono con gli originali, tranne gli indirizzi del codice, che si sposta.
-- `tools/compare.py` esegue ogni funzione, originale e convertita, con gli stessi valori casuali. Per ogni prova ne risultano diverse circa 16 su 24.285, e altre 6-14 sono troppo lunghe per il confronto.
+- Tutto il codice (circa 24.000 funzioni) è convertito in x64 e collegato in `kotor.img`, uguale per Linux e Windows.
+- `runtime` sostituisce Windows per il programma convertito: file, memoria, thread, finestra, tastiera, mouse, eccezioni e OpenGL, con SDL 2.
+- Senza i file del gioco, il programma si avvia su Linux e, con Wine, nella versione Windows: apre la finestra, prepara la grafica e poi si ferma perché mancano i dati.
+- La grafica passa da Vulkan tramite Zink, il driver di Mesa che traduce OpenGL. Non è ancora un motore Vulkan scritto apposta.
 
-Il confronto ha un limite: con valori casuali molte funzioni si fermano presto, a un accesso non valido o a una chiamata di sistema (circa 3.900 arrivano alla fine). Il codice dopo quel punto non è verificato.
-Le differenze rimaste sembrano dovute alla prova stessa (resti sullo stack, gestori delle eccezioni della libreria C), ma non sono state dimostrate una per una.
+Mancano audio (`mss32`), filmati (`binkw32`), joystick, schermo intero e ogni prova con i dati del gioco. L'eseguibile Steam è cifrato e non è ancora supportato. La versione Windows non è stata provata su un vero Windows.
 
-Da fare: il supporto per Windows (file, memoria, finestra, input, OpenGL, audio, video), poi il menu principale. L'eseguibile Steam è cifrato e non è ancora supportato.
+`tools/compare.py` esegue ogni funzione, originale e convertita, con gli stessi valori casuali: ne risultano diverse circa 16 per prova. Molte si fermano presto con valori casuali, quindi il confronto non copre tutto il codice.
 
 ## Uso
 
-Servono Linux, gcc, g++, nasm, binutils, Python 3 con `capstone`, `pefile` e `unicorn`.
+Servono Linux, gcc, g++, cmake, nasm, binutils, SDL 2, Mesa con Zink, e Python 3 con `capstone`, `pefile` e `unicorn`.
 
 ```
 python3 tools/convert.py swkotor.exe build/kotor
-python3 tools/compare.py swkotor.exe build/kotor --count 99999
+cmake -B build/linux && cmake --build build/linux
+cp build/kotor/kotor.img build/linux/
+build/linux/kotor-reforged /percorso/del/gioco
 ```
 
-Con `-f win64` si ottiene l'oggetto per Windows. La cartella `build/` contiene codice derivato dal gioco: non pubblicarla.
+Per Windows si compila da Linux con mingw-w64 e il pacchetto di sviluppo mingw di SDL 2. Accanto al programma servono `SDL2.dll`, `kotor.img` e l'`opengl32.dll` di Mesa con Zink:
+
+```
+cmake -B build/windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw.cmake -DSDL2_DIR=.../lib/cmake/SDL2
+```
+
+`KOTOR_LOG=1` scrive che cosa fa il programma, `KOTOR_TRACE=1` anche ogni chiamata, `KOTOR_TEST=1` prova le eccezioni all'avvio, `KOTOR_OPENGL=1` usa il driver OpenGL del sistema.
+Le cartelle `build/` contengono codice derivato dal gioco: non pubblicarle.
 
 ## Cartelle
 
 - `tools`: analisi, conversione e prove
 - `hints`: indirizzi e correzioni per l'analisi
+- `runtime`: il programma che carica ed esegue `kotor.img`
 - `runtime/x64`: macro usate dal codice convertito
 - `third_party/srw`: SRW con le correzioni elencate nel suo README
 

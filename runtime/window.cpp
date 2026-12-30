@@ -1,0 +1,408 @@
+// user32, gdi32 and imm32 for a program with one or two windows, and DirectInput, on SDL 2.
+#include "window.hpp"
+#include <SDL.h>
+#include <algorithm>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <vector>
+
+struct Message { u32 window, message, wparam, lparam, time; i32 x, y; };
+struct Rect { i32 left, top, right, bottom; };
+struct Point { i32 x, y; };
+
+namespace {
+struct Window { SDL_Window *sdl = nullptr; u32 procedure = 0, style = 0, ex_style = 0, user = 0; Rect place{}; std::string title; bool shown = false; };
+std::map<std::string, u32> classes;
+std::map<u32, Window> windows;
+u32 next_window = 0x10010, main_window;
+std::recursive_mutex lock;
+std::deque<Message> queue;
+i32 mouse_x, mouse_y;
+int cursor_count, mode_width, mode_height;
+u32 cursor = 0x10003;
+
+Window *find(u32 h) { auto i = windows.find(h); return i == windows.end() ? nullptr : &i->second; }
+u32 send(u32 h, u32 message, u32 w, u32 l) { Window *p = find(h); return p && p->procedure ? u32(call(p->procedure, h, message, w, l)) : 0; }
+void post(u32 h, u32 message, u32 w = 0, u32 l = 0) { std::lock_guard<std::recursive_mutex> g(lock); queue.push_back({h, message, w, l, SDL_GetTicks(), mouse_x, mouse_y}); }
+u32 xy(i32 x, i32 y) { return u32(x & 0xffff) | u32(y) << 16; }
+
+// ---- Keys: SDL scan code to DirectInput code and to the Windows virtual key
+struct Key { int sdl; u8 dik, vk; };
+const Key keys[] = {
+    {SDL_SCANCODE_ESCAPE, 0x01, 0x1b}, {SDL_SCANCODE_1, 0x02, '1'}, {SDL_SCANCODE_2, 0x03, '2'}, {SDL_SCANCODE_3, 0x04, '3'}, {SDL_SCANCODE_4, 0x05, '4'},
+    {SDL_SCANCODE_5, 0x06, '5'}, {SDL_SCANCODE_6, 0x07, '6'}, {SDL_SCANCODE_7, 0x08, '7'}, {SDL_SCANCODE_8, 0x09, '8'}, {SDL_SCANCODE_9, 0x0a, '9'},
+    {SDL_SCANCODE_0, 0x0b, '0'}, {SDL_SCANCODE_MINUS, 0x0c, 0xbd}, {SDL_SCANCODE_EQUALS, 0x0d, 0xbb}, {SDL_SCANCODE_BACKSPACE, 0x0e, 0x08}, {SDL_SCANCODE_TAB, 0x0f, 0x09},
+    {SDL_SCANCODE_Q, 0x10, 'Q'}, {SDL_SCANCODE_W, 0x11, 'W'}, {SDL_SCANCODE_E, 0x12, 'E'}, {SDL_SCANCODE_R, 0x13, 'R'}, {SDL_SCANCODE_T, 0x14, 'T'},
+    {SDL_SCANCODE_Y, 0x15, 'Y'}, {SDL_SCANCODE_U, 0x16, 'U'}, {SDL_SCANCODE_I, 0x17, 'I'}, {SDL_SCANCODE_O, 0x18, 'O'}, {SDL_SCANCODE_P, 0x19, 'P'},
+    {SDL_SCANCODE_LEFTBRACKET, 0x1a, 0xdb}, {SDL_SCANCODE_RIGHTBRACKET, 0x1b, 0xdd}, {SDL_SCANCODE_RETURN, 0x1c, 0x0d}, {SDL_SCANCODE_LCTRL, 0x1d, 0x11},
+    {SDL_SCANCODE_A, 0x1e, 'A'}, {SDL_SCANCODE_S, 0x1f, 'S'}, {SDL_SCANCODE_D, 0x20, 'D'}, {SDL_SCANCODE_F, 0x21, 'F'}, {SDL_SCANCODE_G, 0x22, 'G'},
+    {SDL_SCANCODE_H, 0x23, 'H'}, {SDL_SCANCODE_J, 0x24, 'J'}, {SDL_SCANCODE_K, 0x25, 'K'}, {SDL_SCANCODE_L, 0x26, 'L'}, {SDL_SCANCODE_SEMICOLON, 0x27, 0xba},
+    {SDL_SCANCODE_APOSTROPHE, 0x28, 0xde}, {SDL_SCANCODE_GRAVE, 0x29, 0xc0}, {SDL_SCANCODE_LSHIFT, 0x2a, 0x10}, {SDL_SCANCODE_BACKSLASH, 0x2b, 0xdc},
+    {SDL_SCANCODE_Z, 0x2c, 'Z'}, {SDL_SCANCODE_X, 0x2d, 'X'}, {SDL_SCANCODE_C, 0x2e, 'C'}, {SDL_SCANCODE_V, 0x2f, 'V'}, {SDL_SCANCODE_B, 0x30, 'B'},
+    {SDL_SCANCODE_N, 0x31, 'N'}, {SDL_SCANCODE_M, 0x32, 'M'}, {SDL_SCANCODE_COMMA, 0x33, 0xbc}, {SDL_SCANCODE_PERIOD, 0x34, 0xbe}, {SDL_SCANCODE_SLASH, 0x35, 0xbf},
+    {SDL_SCANCODE_RSHIFT, 0x36, 0x10}, {SDL_SCANCODE_KP_MULTIPLY, 0x37, 0x6a}, {SDL_SCANCODE_LALT, 0x38, 0x12}, {SDL_SCANCODE_SPACE, 0x39, 0x20}, {SDL_SCANCODE_CAPSLOCK, 0x3a, 0x14},
+    {SDL_SCANCODE_F1, 0x3b, 0x70}, {SDL_SCANCODE_F2, 0x3c, 0x71}, {SDL_SCANCODE_F3, 0x3d, 0x72}, {SDL_SCANCODE_F4, 0x3e, 0x73}, {SDL_SCANCODE_F5, 0x3f, 0x74},
+    {SDL_SCANCODE_F6, 0x40, 0x75}, {SDL_SCANCODE_F7, 0x41, 0x76}, {SDL_SCANCODE_F8, 0x42, 0x77}, {SDL_SCANCODE_F9, 0x43, 0x78}, {SDL_SCANCODE_F10, 0x44, 0x79},
+    {SDL_SCANCODE_NUMLOCKCLEAR, 0x45, 0x90}, {SDL_SCANCODE_SCROLLLOCK, 0x46, 0x91}, {SDL_SCANCODE_KP_7, 0x47, 0x67}, {SDL_SCANCODE_KP_8, 0x48, 0x68}, {SDL_SCANCODE_KP_9, 0x49, 0x69},
+    {SDL_SCANCODE_KP_MINUS, 0x4a, 0x6d}, {SDL_SCANCODE_KP_4, 0x4b, 0x64}, {SDL_SCANCODE_KP_5, 0x4c, 0x65}, {SDL_SCANCODE_KP_6, 0x4d, 0x66}, {SDL_SCANCODE_KP_PLUS, 0x4e, 0x6b},
+    {SDL_SCANCODE_KP_1, 0x4f, 0x61}, {SDL_SCANCODE_KP_2, 0x50, 0x62}, {SDL_SCANCODE_KP_3, 0x51, 0x63}, {SDL_SCANCODE_KP_0, 0x52, 0x60}, {SDL_SCANCODE_KP_PERIOD, 0x53, 0x6e},
+    {SDL_SCANCODE_NONUSBACKSLASH, 0x56, 0xe2}, {SDL_SCANCODE_F11, 0x57, 0x7a}, {SDL_SCANCODE_F12, 0x58, 0x7b}, {SDL_SCANCODE_KP_ENTER, 0x9c, 0x0d}, {SDL_SCANCODE_RCTRL, 0x9d, 0x11},
+    {SDL_SCANCODE_KP_DIVIDE, 0xb5, 0x6f}, {SDL_SCANCODE_PRINTSCREEN, 0xb7, 0x2c}, {SDL_SCANCODE_RALT, 0xb8, 0x12}, {SDL_SCANCODE_PAUSE, 0xc5, 0x13}, {SDL_SCANCODE_HOME, 0xc7, 0x24},
+    {SDL_SCANCODE_UP, 0xc8, 0x26}, {SDL_SCANCODE_PAGEUP, 0xc9, 0x21}, {SDL_SCANCODE_LEFT, 0xcb, 0x25}, {SDL_SCANCODE_RIGHT, 0xcd, 0x27}, {SDL_SCANCODE_END, 0xcf, 0x23},
+    {SDL_SCANCODE_DOWN, 0xd0, 0x28}, {SDL_SCANCODE_PAGEDOWN, 0xd1, 0x22}, {SDL_SCANCODE_INSERT, 0xd2, 0x2d}, {SDL_SCANCODE_DELETE, 0xd3, 0x2e}, {SDL_SCANCODE_LGUI, 0xdb, 0x5b},
+};
+const Key *key_of(int sdl) { for (auto &k : keys) if (k.sdl == sdl) return &k; return nullptr; }
+
+// ---- What DirectInput reports
+struct Data { u32 offset, value, time, sequence; };
+struct Device { bool mouse, acquired = false; u32 buffer = 0, event = 0; std::deque<Data> data; bool overflow = false; };
+std::map<u32, Device> devices;          // by the address of the object
+u8 key_state[256];
+i32 axis[3]; u8 button_state[4];
+u32 sequence;
+void record(bool mouse, u32 offset, u32 value) {
+    sequence++;
+    for (auto &[a, d] : devices)
+        if (d.mouse == mouse && d.acquired && d.buffer) {
+            if (d.data.size() >= d.buffer) d.overflow = true; else d.data.push_back({offset, value, SDL_GetTicks(), sequence});
+        }
+}
+u32 mouse_buttons() { return (button_state[0] ? 1 : 0) | (button_state[1] ? 2 : 0) | (button_state[2] ? 0x10 : 0); }
+}
+
+SDL_Window *sdl_window() {
+    std::lock_guard<std::recursive_mutex> g(lock);
+    if (Window *w = find(main_window)) return w->sdl;
+    for (auto &[h, w] : windows) if (w.sdl) return w.sdl;
+    return nullptr;
+}
+
+void input_poll() {
+    std::lock_guard<std::recursive_mutex> g(lock);
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) switch (e.type) {
+        case SDL_QUIT: post(main_window, 0x10); break;
+        case SDL_WINDOWEVENT:
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) { post(main_window, 0x1c, 1); post(main_window, 0x06, 1); post(main_window, 0x07); }
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                for (int i = 0; i < 256; i++) if (key_state[i]) { key_state[i] = 0; record(false, u32(i), 0); }
+                post(main_window, 0x08); post(main_window, 0x06, 0); post(main_window, 0x1c, 0);
+            }
+            break;
+        case SDL_KEYDOWN: case SDL_KEYUP: {
+            const Key *k = key_of(e.key.keysym.scancode);
+            if (!k) break;
+            bool down = e.type == SDL_KEYDOWN, alt = e.key.keysym.mod & KMOD_ALT;
+            if (!e.key.repeat) { key_state[k->dik] = down ? 0x80 : 0; record(false, k->dik, down ? 0x80 : 0); }
+            u32 info = 1 | u32(k->dik & 0x7f) << 16 | (k->dik & 0x80 ? 1u << 24 : 0) | (e.key.repeat || !down ? 1u << 30 : 0) | (down ? 0 : 1u << 31);
+            post(main_window, (alt ? 0x104 : 0x100) + !down, k->vk, info);
+            if (down && (k->vk == 8 || k->vk == 9 || k->vk == 13 || k->vk == 27)) post(main_window, 0x102, k->vk, info);
+            break;
+        }
+        case SDL_TEXTINPUT:
+            for (const u8 *c = reinterpret_cast<u8 *>(e.text.text); *c; c++) {
+                if (*c < 0x80) post(main_window, 0x102, *c, 1);
+                else if ((*c & 0xfe) == 0xc2 && c[1]) { post(main_window, 0x102, u32(*c & 3) << 6 | (c[1] & 0x3f), 1); c++; }
+            }
+            break;
+        case SDL_MOUSEMOTION:
+            mouse_x = e.motion.x; mouse_y = e.motion.y;
+            axis[0] += e.motion.xrel; axis[1] += e.motion.yrel;
+            if (e.motion.xrel) record(true, 0, u32(e.motion.xrel));
+            if (e.motion.yrel) record(true, 4, u32(e.motion.yrel));
+            post(main_window, 0x200, mouse_buttons(), xy(mouse_x, mouse_y));
+            break;
+        case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
+            int b = e.button.button == SDL_BUTTON_LEFT ? 0 : e.button.button == SDL_BUTTON_RIGHT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : 3;
+            bool down = e.type == SDL_MOUSEBUTTONDOWN;
+            mouse_x = e.button.x; mouse_y = e.button.y;
+            button_state[b] = down ? 0x80 : 0; record(true, 12 + u32(b), down ? 0x80 : 0);
+            if (b < 3) post(main_window, (b == 0 ? 0x201 : b == 1 ? 0x204 : 0x207) + !down, mouse_buttons(), xy(mouse_x, mouse_y));
+            break;
+        }
+        case SDL_MOUSEWHEEL:
+            axis[2] += e.wheel.y * 120; record(true, 8, u32(e.wheel.y * 120));
+            post(main_window, 0x20a, u32(e.wheel.y * 120) << 16 | mouse_buttons(), xy(mouse_x, mouse_y));
+            break;
+    }
+}
+
+// ---- Windows
+static u32 win_RegisterClassA(const u32 *c) { classes[at<char>(c[9])] = c[1]; return 0xc000 + u32(classes.size()); }
+static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 style, i32 x, i32 y, i32 w, i32 h, u32 parent, u32 menu, u32 instance, u32 parameter) {
+    selftest();
+    if (!classes.count(cls)) { note("no window class %s", cls); return 0; }
+    if (!SDL_WasInit(SDL_INIT_VIDEO) && SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) stop("SDL: %s", SDL_GetError());
+    if (w == i32(0x80000000)) w = 640;
+    if (h == i32(0x80000000)) h = 480;
+    if (x == i32(0x80000000)) x = y = 0;
+    note("window %s: %dx%d, style %x", title ? title : "", w, h, style);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24); SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+    Window n;
+    n.sdl = SDL_CreateWindow(title ? title : "", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    if (!n.sdl) stop("cannot open a window: %s", SDL_GetError());
+    n.procedure = classes[cls]; n.style = style; n.ex_style = ex; n.place = {x, y, x + w, y + h}; n.title = title ? title : "";
+    u32 id = next_window += 4;
+    windows[id] = n;
+    main_window = id;                   // the last one is the one for the game
+    u32 create = guest_alloc(48);
+    u32 v[12] = {parameter, instance, menu, parent, u32(h), u32(w), u32(y), u32(x), style, low(title), low(cls), ex};
+    std::memcpy(at(create), v, sizeof v);
+    send(id, 0x81, 0, create);
+    u32 bad = send(id, 0x01, 0, create);
+    guest_free(create);
+    if (bad == 0xffffffff) return 0;
+    if (style & 0x10000000) { SDL_ShowWindow(n.sdl); windows[id].shown = true; send(id, 0x1c, 1, 0); send(id, 0x06, 1, 0); send(id, 0x07, 0, 0); }
+    return id;
+}
+static u32 win_DestroyWindow(u32 h) {
+    Window *w = find(h);
+    if (!w) return 0;
+    send(h, 0x02, 0, 0);
+    SDL_DestroyWindow(w->sdl);
+    windows.erase(h);
+    if (main_window == h) main_window = windows.empty() ? 0 : windows.rbegin()->first;
+    return 1;
+}
+static u32 win_DefWindowProcA(u32 h, u32 m, u32, u32) {
+    if (m == 0x10) win_DestroyWindow(h);
+    return m == 0x81 ? 1 : 0;
+}
+static u32 win_ShowWindow(u32 h, i32 how) {
+    Window *w = find(h);
+    if (!w) return 0;
+    bool was = w->shown;
+    w->shown = how != 0;
+    if (how) SDL_ShowWindow(w->sdl); else SDL_HideWindow(w->sdl);
+    if (how && !was) { send(h, 0x1c, 1, 0); send(h, 0x06, 1, 0); send(h, 0x07, 0, 0); }
+    return was;
+}
+static void resize(u32 h, i32 x, i32 y, i32 cx, i32 cy, bool move, bool size) {
+    Window *w = find(h);
+    if (!w) return;
+    if (move) { cx += 0; w->place = {x, y, x + w->place.right - w->place.left, y + w->place.bottom - w->place.top}; }
+    if (size && cx > 0 && cy > 0) {
+        w->place.right = w->place.left + cx; w->place.bottom = w->place.top + cy;
+        SDL_SetWindowSize(w->sdl, cx, cy);
+        SDL_SetWindowPosition(w->sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        send(h, 0x05, 0, xy(cx, cy));
+    }
+}
+static u32 win_SetWindowPos(u32 h, u32, i32 x, i32 y, i32 cx, i32 cy, u32 flags) {
+    resize(h, x, y, cx, cy, !(flags & 2), !(flags & 1));
+    if (flags & 0x40) win_ShowWindow(h, 5);
+    if (flags & 0x80) win_ShowWindow(h, 0);
+    return 1;
+}
+static u32 win_MoveWindow(u32 h, i32 x, i32 y, i32 cx, i32 cy, u32) { resize(h, x, y, cx, cy, true, true); return 1; }
+static u32 win_SetWindowTextA(u32 h, const char *t) { Window *w = find(h); if (!w) return 0; w->title = t; SDL_SetWindowTitle(w->sdl, t); return 1; }
+static u32 win_SetWindowLongA(u32 h, i32 index, u32 value) {
+    Window *w = find(h);
+    if (!w) return 0;
+    u32 &v = index == -4 ? w->procedure : index == -16 ? w->style : index == -20 ? w->ex_style : w->user;
+    std::swap(v, value);
+    return value;
+}
+static u32 win_GetWindowRect(u32 h, Rect *r) {
+    if (Window *w = find(h)) { *r = w->place; return 1; }
+    SDL_DisplayMode m{}; SDL_GetDesktopDisplayMode(0, &m);
+    *r = {0, 0, mode_width ? mode_width : m.w, mode_height ? mode_height : m.h};
+    return 1;
+}
+static u32 win_GetWindowInfo(u32 h, u32 *i) {
+    Window *w = find(h);
+    if (!w) return 0;
+    std::memcpy(i + 1, &w->place, 16); std::memcpy(i + 5, &w->place, 16);
+    i[9] = w->style; i[10] = w->ex_style; i[11] = 1; i[12] = i[13] = 0; i[14] = 0x5000000;
+    return 1;
+}
+static u32 win_ClientToScreen(u32 h, Point *p) { if (Window *w = find(h)) { p->x += w->place.left; p->y += w->place.top; } return 1; }
+static u32 win_ScreenToClient(u32 h, Point *p) { if (Window *w = find(h)) { p->x -= w->place.left; p->y -= w->place.top; } return 1; }
+static u32 win_AdjustWindowRect(Rect *, u32, u32) { return 1; }     // windows have no border as the program sees them
+static u32 win_FindWindowA(const char *, const char *) { return 0; }
+static u32 win_GetDesktopWindow() { return 0x10010; }
+static u32 win_EnableWindow(u32, u32) { return 0; }
+static u32 win_SetCapture(u32) { return 0; }
+
+// ---- Messages
+static u32 fetch(Message *m, u32 first, u32 last, u32 flags) {
+    input_poll();
+    std::lock_guard<std::recursive_mutex> g(lock);
+    for (auto i = queue.begin(); i != queue.end(); ++i)
+        if ((!first && !last) || (i->message >= first && i->message <= last) || i->message == 0x12) { *m = *i; if (flags & 1) queue.erase(i); return 1; }
+    return 0;
+}
+static u32 win_PeekMessageA(Message *m, u32, u32 first, u32 last, u32 flags) { return fetch(m, first, last, flags); }
+static u32 win_GetMessageA(Message *m, u32, u32 first, u32 last) { while (!fetch(m, first, last, 1)) SDL_Delay(1); return m->message != 0x12; }
+static u32 win_DispatchMessageA(const Message *m) { return m->window ? send(m->window, m->message, m->wparam, m->lparam) : 0; }
+static u32 win_TranslateMessage(const Message *) { return 1; }      // the characters come from SDL
+static u32 win_SendMessageA(u32 h, u32 m, u32 w, u32 l) { return send(h, m, w, l); }
+static u32 win_PostMessageA(u32 h, u32 m, u32 w, u32 l) { post(h, m, w, l); return 1; }
+static void win_PostQuitMessage(u32 code) { post(0, 0x12, code); }
+static u32 win_MessageBoxA(u32, const char *text, const char *title, u32 type) {
+    fprintf(stderr, "kotor: %s: %s\n", title ? title : "", text ? text : "");
+    if (!getenv("KOTOR_QUIET")) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title ? title : "", text ? text : "", nullptr);
+    return (type & 15) == 4 || (type & 15) == 3 ? 6 : 1;
+}
+
+// ---- Screen, cursor
+static u32 win_MonitorFromWindow(u32, u32) { return 0x20001; }
+static u32 win_GetMonitorInfoA(u32, u32 *i) { Rect r; win_GetWindowRect(0, &r); std::memcpy(i + 1, &r, 16); std::memcpy(i + 5, &r, 16); i[9] = 1; return 1; }
+static const std::vector<SDL_Point> &modes() {
+    static std::vector<SDL_Point> list;
+    if (list.empty()) {
+        if (!SDL_WasInit(SDL_INIT_VIDEO)) SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
+        list = {{640, 480}, {800, 600}, {1024, 768}, {1280, 960}, {1280, 1024}, {1600, 1200}};
+        for (int i = 0; i < SDL_GetNumDisplayModes(0); i++) { SDL_DisplayMode m; if (!SDL_GetDisplayMode(0, i, &m)) list.push_back({m.w, m.h}); }
+        auto less = [](SDL_Point a, SDL_Point b) { return a.x != b.x ? a.x < b.x : a.y < b.y; };
+        std::sort(list.begin(), list.end(), less);
+        list.erase(std::unique(list.begin(), list.end(), [](SDL_Point a, SDL_Point b) { return a.x == b.x && a.y == b.y; }), list.end());
+    }
+    return list;
+}
+static u32 win_EnumDisplaySettingsA(const char *, u32 index, u8 *m) {   // DEVMODEA: 156 bytes
+    SDL_Point p; auto &all = modes();
+    if (index >= 0xfffffffe) { SDL_DisplayMode d{}; SDL_GetDesktopDisplayMode(0, &d); p = {mode_width ? mode_width : d.w, mode_height ? mode_height : d.h}; }
+    else if (index < all.size()) p = all[index];
+    else return 0;
+    u32 v[5] = {32, u32(p.x), u32(p.y), 0, 60}, fields = 0x5c0000;
+    std::memcpy(m + 40, &fields, 4); std::memcpy(m + 104, v, 20);
+    return 1;
+}
+static u32 win_ChangeDisplaySettingsA(const u8 *m, u32) {
+    if (!m) { mode_width = mode_height = 0; return 0; }
+    u32 v[3]; std::memcpy(v, m + 104, 12);
+    mode_width = i32(v[1]); mode_height = i32(v[2]);
+    note("display mode %dx%d", mode_width, mode_height);
+    return 0;
+}
+static u32 win_SystemParametersInfoA(u32 what, u32, u32 *p, u32) { if (what == 0x10 && p) *p = 0; return 1; }
+static u32 win_ShowCursor(u32 show) { cursor_count += show ? 1 : -1; SDL_ShowCursor(cursor_count >= 0); return u32(cursor_count); }
+static u32 win_SetCursor(u32 c) { std::swap(c, cursor); return c; }
+static u32 win_LoadCursorA(u32, u32) { return 0x10003; }
+static u32 win_LoadIconA(u32, u32) { return 0x10005; }
+static u32 win_DestroyCursor(u32) { return 1; }
+static u32 win_SetCursorPos(i32 x, i32 y) {
+    std::lock_guard<std::recursive_mutex> g(lock);
+    if (Window *w = find(main_window)) { mouse_x = x - w->place.left; mouse_y = y - w->place.top; SDL_WarpMouseInWindow(w->sdl, mouse_x, mouse_y); }
+    return 1;
+}
+static u32 win_GetCursorInfo(u32 *i) {
+    Point p{mouse_x, mouse_y}; win_ClientToScreen(main_window, &p);
+    i[1] = cursor_count >= 0; i[2] = cursor; i[3] = u32(p.x); i[4] = u32(p.y);
+    return 1;
+}
+
+// ---- gdi32: a device context is the number of its window plus one
+static u32 win_GetDC(u32 h) { return (h ? h : main_window) + 1; }
+static u32 win_ReleaseDC(u32, u32) { return 1; }
+static u32 win_GetStockObject(i32 n) { return 0x30000 + u32(n); }
+static u32 win_PatBlt(u32, i32, i32, i32, i32, u32) { return 1; }
+static u32 win_ChoosePixelFormat(u32, const u8 *) { return 1; }
+static u32 win_SetPixelFormat(u32, i32, const u8 *) { return 1; }
+static u32 win_DescribePixelFormat(u32, i32, u32 size, u8 *p) {
+    static const u8 format[40] = {40, 0, 1, 0, 0x25, 0, 0, 0, 0, 32, 8, 16, 8, 8, 8, 0, 8, 24, 0, 0, 0, 0, 0, 24, 8, 0, 0};
+    if (p) std::memcpy(p, format, std::min(size, 40u));
+    return 1;
+}
+static u32 win_SwapBuffers(u32 dc) { if (Window *w = find(dc - 1)) SDL_GL_SwapWindow(w->sdl); return 1; }
+static u32 win_SetDeviceGammaRamp(u32, const u16 *ramp) { Window *w = find(main_window); if (w) SDL_SetWindowGammaRamp(w->sdl, ramp, ramp + 256, ramp + 512); return 1; }
+
+static u32 win_ImmGetContext(u32) { return 0; }
+static u32 win_ImmReleaseContext(u32, u32) { return 1; }
+static u32 win_ImmGetOpenStatus(u32) { return 0; }
+static u32 win_ImmGetCandidateListA(u32, u32, u32, u32) { return 0; }
+static u32 win_ImmGetCompositionStringA(u32, u32, u32, u32) { return 0; }
+
+// ---- DirectInput 8. The objects and their method tables live in the program's memory.
+template <size_t N> static u32 method_table(const char *what, const Handler (&list)[N]) {
+    u32 t = guest_alloc(4 * N);
+    for (u32 i = 0; i < N; i++) { std::string n = std::string(what) + " method " + std::to_string(i); at<u32>(t)[i] = import_dynamic(n.c_str(), list[i]); }
+    return t;
+}
+constexpr u32 BAD = 0x80004001;
+template <class... A> static u32 di_no(A...) { return BAD; }
+template <class... A> static u32 di_yes(A...) { return 0; }
+static u32 di_query(u32 self, u32, u32 *out) { *out = self; return 0; }
+static u32 di_ref(u32) { return 1; }
+static u32 di_release(u32 self) { std::lock_guard<std::recursive_mutex> g(lock); devices.erase(self); return 0; }
+
+static u32 dev_caps(u32 self, u32 *c) { bool m = devices[self].mouse; c[1] = 1; c[2] = m ? 0x112 : 0x413; c[3] = m ? 3 : 0; c[4] = m ? 4 : 128; c[5] = 0; return 0; }
+static u32 dev_set_property(u32 self, u32 property, const u32 *header) { if (property == 1) devices[self].buffer = header[4]; return 0; }
+static u32 dev_get_property(u32 self, u32 property, u32 *header) { header[4] = property == 1 ? devices[self].buffer : 0; return 0; }
+static u32 dev_acquire(u32 self) { std::lock_guard<std::recursive_mutex> g(lock); auto &d = devices[self]; bool was = d.acquired; d.acquired = true; return was; }
+static u32 dev_unacquire(u32 self) { std::lock_guard<std::recursive_mutex> g(lock); auto &d = devices[self]; d.acquired = false; d.data.clear(); return 0; }
+static u32 dev_state(u32 self, u32 size, u8 *out) {
+    std::lock_guard<std::recursive_mutex> g(lock);
+    auto &d = devices[self];
+    if (!d.acquired) return 0x8007000c;
+    std::memset(out, 0, size);
+    if (d.mouse) {
+        std::memcpy(out, axis, std::min(size, 12u)); if (size >= 16) std::memcpy(out + 12, button_state, 4);
+        std::memset(axis, 0, sizeof axis);
+    } else std::memcpy(out, key_state, std::min(size, 256u));
+    return 0;
+}
+static u32 dev_data(u32 self, u32 size, u32 *out, u32 *count, u32 flags) {
+    std::lock_guard<std::recursive_mutex> g(lock);
+    auto &d = devices[self];
+    if (!d.acquired) return 0x8007000c;
+    if (!d.buffer) return 0x80040207;
+    u32 n = std::min(*count, u32(d.data.size()));
+    if (out) for (u32 i = 0; i < n; i++) { std::memcpy(reinterpret_cast<u8 *>(out) + i * size, &d.data[i], 16); if (size >= 20) std::memset(reinterpret_cast<u8 *>(out) + i * size + 16, 0, 4); }
+    if (!(flags & 1)) d.data.erase(d.data.begin(), d.data.begin() + n);
+    *count = n;
+    bool lost = d.overflow; d.overflow = false;
+    return lost ? 1 : 0;
+}
+static u32 dev_info(u32 self, u32 *i) { u32 size = i[0]; std::memset(i + 1, 0, size - 4); i[9] = devices[self].mouse ? 0x112 : 0x413; std::strcpy(reinterpret_cast<char *>(i + 10), devices[self].mouse ? "Mouse" : "Keyboard"); return 0; }
+
+static u32 make_device(bool mouse) {
+    static const Handler methods[] = {
+        stdcall<di_query>, stdcall<di_ref>, stdcall<di_release>, stdcall<dev_caps>, stdcall<di_yes<u32, u32, u32, u32>> /* EnumObjects */,
+        stdcall<dev_get_property>, stdcall<dev_set_property>, stdcall<dev_acquire>, stdcall<dev_unacquire>, stdcall<dev_state>, stdcall<dev_data>,
+        stdcall<di_yes<u32, u32>> /* SetDataFormat */, stdcall<di_yes<u32, u32>> /* SetEventNotification */, stdcall<di_yes<u32, u32, u32>> /* SetCooperativeLevel */,
+        stdcall<di_no<u32, u32, u32, u32>> /* GetObjectInfo */, stdcall<dev_info>, stdcall<di_yes<u32, u32, u32>> /* RunControlPanel */, stdcall<di_yes<u32, u32, u32, u32>> /* Initialize */,
+        stdcall<di_no<u32, u32, u32, u32, u32>> /* CreateEffect */, stdcall<di_yes<u32, u32, u32, u32>> /* EnumEffects */, stdcall<di_no<u32, u32, u32>> /* GetEffectInfo */,
+        stdcall<di_no<u32, u32>> /* GetForceFeedbackState */, stdcall<di_no<u32, u32>> /* SendForceFeedbackCommand */, stdcall<di_yes<u32, u32, u32, u32>> /* EnumCreatedEffectObjects */,
+        stdcall<di_no<u32, u32>> /* Escape */, stdcall<di_yes<u32>> /* Poll */, stdcall<di_no<u32, u32, u32, u32, u32>> /* SendDeviceData */,
+        stdcall<di_no<u32, u32, u32, u32, u32>> /* EnumEffectsInFile */, stdcall<di_no<u32, u32, u32, u32, u32>> /* WriteEffectToFile */,
+        stdcall<di_no<u32, u32, u32, u32>> /* BuildActionMap */, stdcall<di_no<u32, u32, u32, u32>> /* SetActionMap */, stdcall<di_no<u32, u32>> /* GetImageInfo */};
+    static u32 table = method_table("IDirectInputDevice8", methods);
+    u32 o = guest_alloc(16);
+    *at<u32>(o) = table;
+    std::lock_guard<std::recursive_mutex> g(lock);
+    devices[o].mouse = mouse;
+    return o;
+}
+static u32 di_create(u32, const u32 *id, u32 *out, u32) {
+    // the identifiers of the system keyboard and mouse differ in the first number
+    if (id[0] == 0x6f1d2b60) *out = make_device(true);
+    else if (id[0] == 0x6f1d2b61) *out = make_device(false);
+    else { *out = 0; return 0x80040154; }
+    return 0;
+}
+static u32 win_DirectInput8Create(u32, u32, u32, u32 *out, u32) {
+    static const Handler methods[] = {
+        stdcall<di_query>, stdcall<di_ref>, stdcall<di_release>, stdcall<di_create>, stdcall<di_yes<u32, u32, u32, u32, u32>> /* EnumDevices: no controllers yet */,
+        stdcall<di_no<u32, u32>> /* GetDeviceStatus */, stdcall<di_yes<u32, u32, u32>> /* RunControlPanel */, stdcall<di_yes<u32, u32, u32>> /* Initialize */,
+        stdcall<di_no<u32, u32, u32, u32>> /* FindDevice */, stdcall<di_no<u32, u32, u32, u32, u32, u32>> /* EnumDevicesBySemantics */, stdcall<di_no<u32, u32, u32, u32, u32>> /* ConfigureDevices */};
+    static u32 table = method_table("IDirectInput8", methods);
+    u32 o = guest_alloc(16);
+    *at<u32>(o) = table; *out = o;
+    return 0;
+}
+
+static const Import list[] = {
+    IMPORT(RegisterClassA), IMPORT(CreateWindowExA), IMPORT(DestroyWindow), IMPORT(DefWindowProcA), IMPORT(ShowWindow), IMPORT(SetWindowPos), IMPORT(MoveWindow),
+    IMPORT(SetWindowTextA), IMPORT(SetWindowLongA), IMPORT(GetWindowRect), IMPORT(GetWindowInfo), IMPORT(ClientToScreen), IMPORT(ScreenToClient), IMPORT(AdjustWindowRect),
+    IMPORT(FindWindowA), IMPORT(GetDesktopWindow), IMPORT(EnableWindow), IMPORT(SetCapture), IMPORT(PeekMessageA), IMPORT(GetMessageA), IMPORT(DispatchMessageA),
+    IMPORT(TranslateMessage), IMPORT(SendMessageA), IMPORT(PostMessageA), IMPORT(PostQuitMessage), IMPORT(MessageBoxA), IMPORT(MonitorFromWindow), IMPORT(GetMonitorInfoA),
+    IMPORT(EnumDisplaySettingsA), IMPORT(ChangeDisplaySettingsA), IMPORT(SystemParametersInfoA), IMPORT(ShowCursor), IMPORT(SetCursor), IMPORT(LoadCursorA), IMPORT(LoadIconA),
+    IMPORT(DestroyCursor), IMPORT(SetCursorPos), IMPORT(GetCursorInfo), IMPORT(GetDC), IMPORT(ReleaseDC), IMPORT(GetStockObject), IMPORT(PatBlt), IMPORT(ChoosePixelFormat),
+    IMPORT(SetPixelFormat), IMPORT(DescribePixelFormat), IMPORT(SwapBuffers), IMPORT(SetDeviceGammaRamp), IMPORT(ImmGetContext), IMPORT(ImmReleaseContext), IMPORT(ImmGetOpenStatus),
+    IMPORT(ImmGetCandidateListA), IMPORT(ImmGetCompositionStringA), IMPORT(DirectInput8Create),
+};
+static Table table(list, std::size(list));
