@@ -175,6 +175,9 @@ void input_poll() {
 }
 
 // ---- Windows
+u32 window_kind = SDL_WINDOW_OPENGL;
+void (*window_swap)(SDL_Window *) = SDL_GL_SwapWindow;
+void (*window_closing)(SDL_Window *) = nullptr;
 static u32 win_RegisterClassA(const u32 *c) { classes[at<char>(c[9])] = c[1]; return 0xc000 + u32(classes.size()); }
 static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 style, i32 x, i32 y, i32 w, i32 h, u32 parent, u32 menu, u32 instance, u32 parameter) {
     selftest();
@@ -189,7 +192,7 @@ static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 s
         VideoTurn turn;
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24); SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
         SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
-        n.sdl = SDL_CreateWindow(title ? title : "", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        n.sdl = SDL_CreateWindow(title ? title : "", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, window_kind | SDL_WINDOW_HIDDEN);
     }
     if (!n.sdl) stop("cannot open a window: %s", SDL_GetError());
     n.thread = guest->id; n.procedure = classes[cls]; n.style = style; n.ex_style = ex; n.place = {x, y, x + w, y + h}; n.title = title ? title : "";
@@ -216,6 +219,7 @@ static u32 win_DestroyWindow(u32 h) {
     send(h, 0x02, 0, 0);
     VideoTurn turn;
     std::lock_guard<std::recursive_mutex> g(lock);
+    if (window_closing) window_closing(w->sdl);
     SDL_DestroyWindow(w->sdl);
     windows.erase(h);
     queue.erase(std::remove_if(queue.begin(), queue.end(), [&](const Queued &q) { return q.m.window == h; }), queue.end());
@@ -367,7 +371,14 @@ static u32 win_DescribePixelFormat(u32, i32, u32 size, u8 *p) {
     if (p) std::memcpy(p, format, std::min(size, 40u));
     return 1;
 }
-static u32 win_SwapBuffers(u32 dc) { if (Window *w = find(dc - 1)) SDL_GL_SwapWindow(w->sdl); return 1; }
+static u32 win_SwapBuffers(u32 dc) {
+    if (logging) {
+        static u32 frames, from;
+        if (u32 t = SDL_GetTicks(); ++frames, t - from >= 10000) { if (from) note("%.1f frames a second", frames * 1000.0 / (t - from)); frames = 0; from = t; }
+    }
+    if (Window *w = find(dc - 1)) window_swap(w->sdl);
+    return 1;
+}
 static u32 win_SetDeviceGammaRamp(u32, const u16 *ramp) { VideoTurn turn; Window *w = find(main_window); if (w) SDL_SetWindowGammaRamp(w->sdl, ramp, ramp + 256, ramp + 512); return 1; }
 
 static u32 win_ImmGetContext(u32) { return 0; }

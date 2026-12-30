@@ -1,10 +1,11 @@
-// OpenGL. The calls go to the system library, which on this project is Mesa's Zink: OpenGL written
-// on top of Vulkan. KOTOR_OPENGL=1 leaves the choice of the driver to the system.
+// OpenGL of the system, to compare with the renderer of this project (gl_vulkan.cpp): KOTOR_OPENGL=1.
+// KOTOR_OPENGL=zink asks Mesa for its OpenGL on top of Vulkan.
 #include "window.hpp"
 #define GL_GLEXT_PROTOTYPES
 #include <SDL.h>
 #include <SDL_opengl.h>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -143,4 +144,8 @@ static const Import list[] = {
 #include "gl_functions.inc"
 #undef X
 };
+#ifdef KOTOR_NO_VULKAN
 static Table table(list, std::size(list));
+#else
+static Table table(list, getenv("KOTOR_OPENGL") ? std::size(list) : 0);
+#endif

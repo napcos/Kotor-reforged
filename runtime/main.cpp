@@ -7,7 +7,8 @@
 int main(int argc, char **argv) {
     const char *l = getenv("KOTOR_LOG");
     logging = l && *l && *l != '0';
-    if (!getenv("KOTOR_OPENGL")) {      // Mesa: OpenGL on top of Vulkan
+    const char *gl = getenv("KOTOR_OPENGL");
+    if (gl && !std::strcmp(gl, "zink")) {
         SDL_setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
         SDL_setenv("GALLIUM_DRIVER", "zink", 0);
     }

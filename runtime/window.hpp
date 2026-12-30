@@ -9,3 +9,7 @@ void grow_to_game(u32 window);  // a movie as large as the game behind it
 // for what it did to a window: held during such calls, so that no other thread takes the event.
 // On Windows each thread has its own messages, and a lock could stop one that must answer another.
 struct VideoTurn { VideoTurn(); ~VideoTurn(); };
+// Set by the renderer in use
+extern uint32_t window_kind;                    // the flag of SDL for the windows it can draw on
+extern void (*window_swap)(SDL_Window *w);
+extern void (*window_closing)(SDL_Window *w);
