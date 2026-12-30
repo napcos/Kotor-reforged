@@ -137,6 +137,13 @@ void stop(const char *format, ...) {
     va_list a; va_start(a, format); fprintf(stderr, "kotor: "); vfprintf(stderr, format, a); va_end(a); fputc('\n', stderr);
     if (guest) backtrace(guest->esp);
     fflush(stderr);
+#ifdef _WIN32
+    if (!getenv("KOTOR_QUIET")) {
+        char text[1024];
+        va_start(a, format); vsnprintf(text, sizeof text, format, a); va_end(a);
+        MessageBoxA(nullptr, text, "KOTOR Reforged", MB_ICONERROR | MB_SETFOREGROUND);
+    }
+#endif
     _Exit(3);
 }
 
