@@ -2,6 +2,7 @@
 // Effects are held decoded; music and voices in MP3 are decoded while they play.
 #include "audio.hpp"
 #include "files.hpp"
+#include "reverb.hpp"
 #include <SDL.h>
 #include <algorithm>
 #include <cmath>
@@ -159,6 +160,7 @@ struct Voice {
     int rate = 0;                           // 0: that of the sound
     float left = 1, right = 1;
     float volume = 1, nearest = 1, farthest = 200, hidden = 0;
+    float echo = 0, now_echo = 0;           // how much of it goes to the echo of the room
     Vector position;
     float now_left = 0, now_right = 0, low[2] = {0, 0};
     bool fresh = true;                      // begins with its volume, without a fade
@@ -175,13 +177,21 @@ SDL_AudioDeviceID device;
 struct { Vector position, front{0, 0, 1}, up{0, 1, 0}; } listener;
 float rolloff = 1;
 
-void levels(const Voice &v, float &l, float &r, float &soft) {
-    l = v.left; r = v.right; soft = 0;
+// The echo of the room where the camera is. On a change the old one fades by itself, and only the new one is fed.
+constexpr u32 ROOMS = 0x74c610;             // the table of the game: 24 kinds
+Reverb reverbs[2];
+int reverb_now = 0;
+i32 room_type[2] = {0, 0}, room_heard = 0;  // for sounds in space, for streams. 0: none
+
+void levels(const Voice &v, float &l, float &r, float &soft, float &echo) {
+    l = v.left; r = v.right; soft = 0; echo = v.echo * (l + r) / 2;
     if (!v.spatial) return;
     Vector to = v.position - listener.position;
-    float d = std::sqrt(dot(to, to)), low_end = std::max(v.nearest, 0.01f), g = v.volume;
-    if (d > low_end) g *= low_end / (low_end + rolloff * (d - low_end));
-    if (v.farthest > low_end) g *= std::clamp((v.farthest - d) / (0.1f * v.farthest), 0.f, 1.f);    // silent from there on
+    float d = std::sqrt(dot(to, to)), low_end = std::max(v.nearest, 0.01f), g = v.volume, near_by = 1;
+    if (d > low_end) near_by = low_end / (low_end + rolloff * (d - low_end));
+    const float edge = v.farthest > low_end ? std::clamp((v.farthest - d) / (0.1f * v.farthest), 0.f, 1.f) : 1;     // silent from there on
+    echo = v.echo * g * edge * std::sqrt(near_by);      // it fills the room: it falls less than the sound itself
+    g *= near_by * edge;
     Vector side = cross(listener.up, listener.front);
     float n = std::sqrt(dot(side, side)) * d, pan = n > 1e-4f ? dot(side, to) / n : 0;
     pan *= std::min(1.f, d) * 0.9f;
@@ -190,11 +200,12 @@ void levels(const Voice &v, float &l, float &r, float &soft) {
     l = g * std::sqrt((1 - pan) / 2) * 1.2f; r = g * std::sqrt((1 + pan) / 2) * 1.2f;
 }
 
-void mix(Voice &v, float *out, int count) {
-    float l, r, soft;
-    levels(v, l, r, soft);
-    if (v.fresh) { v.now_left = l; v.now_right = r; v.low[0] = v.low[1] = 0; v.fresh = false; }
-    const float dl = (l - v.now_left) / float(count), dr = (r - v.now_right) / float(count);
+void mix(Voice &v, float *out, float *send, int count) {
+    float l, r, soft, echo;
+    levels(v, l, r, soft, echo);
+    if (!room_heard) echo = 0;
+    if (v.fresh) { v.now_echo = echo; v.now_left = l; v.now_right = r; v.low[0] = v.low[1] = 0; v.fresh = false; }
+    const float dl = (l - v.now_left) / float(count), dr = (r - v.now_right) / float(count), de = (echo - v.now_echo) / float(count);
     const float keep = soft * 0.8f;
     Sound &s = v.sound;
     for (int i = 0; i < count; i++) {
@@ -230,11 +241,20 @@ void mix(Voice &v, float *out, int count) {
             value[c] = v.low[c];
         }
         if (s.channels == 1) value[1] = value[0];
-        v.now_left += dl; v.now_right += dr;
+        v.now_left += dl; v.now_right += dr; v.now_echo += de;
         out[2 * i] += value[0] * v.now_left;
         out[2 * i + 1] += value[1] * v.now_right;
+        send[i] += (value[0] + value[1]) * 0.5f * v.now_echo;
         v.place += double(v.rate ? v.rate : s.rate) / RATE;
     }
+}
+
+void room_check() {
+    const i32 want = room_type[0] ? room_type[0] : room_type[1];
+    if (want == room_heard) return;
+    reverb_now ^= 1;
+    if (want) reverbs[reverb_now].set(at<Room>(ROOMS)[want]);
+    room_heard = want;
 }
 
 void SDLCALL play(void *, u8 *bytes, int size) {
@@ -242,7 +262,11 @@ void SDLCALL play(void *, u8 *bytes, int size) {
     int count = size / 8;
     std::memset(out, 0, size_t(size));
     std::lock_guard<std::mutex> l(lock);
-    for (auto &v : voices) if (v.second->status == PLAYING) mix(*v.second, out, count);
+    static std::vector<float> send, none;
+    send.assign(size_t(count), 0); none.assign(size_t(count), 0);
+    room_check();
+    for (auto &v : voices) if (v.second->status == PLAYING) mix(*v.second, out, send.data(), count);
+    for (int i = 0; i < 2; i++) if (i == reverb_now ? room_heard : !reverbs[i].silent()) reverbs[i].run(i == reverb_now ? send.data() : none.data(), out, count);
     for (int i = 0; i < 2 * count; i++) {       // loud passages are rounded, not cut
         float x = std::fabs(out[i]);
         if (x > 0.8f) out[i] = std::copysign(0.8f + 0.2f * std::tanh((x - 0.8f) / 0.2f), out[i]);
@@ -346,17 +370,21 @@ static void ail_set_volume_levels(u32 h, float l, float r) { with(h, [&](Voice &
 static void ail_set_3D_sample_volume(u32 h, float n) { with(h, [&](Voice &v) { v.volume = n; }); }
 static void ail_set_3D_sample_distances(u32 h, float a, float b) { with(h, [&](Voice &v) { v.farthest = std::max(a, b); v.nearest = std::min(a, b); }); }
 static void ail_set_3D_sample_obstruction(u32 h, float n) { with(h, [&](Voice &v) { v.hidden = n; }); }
-static void ail_set_3D_sample_effects_level(u32, float) {}
+static void ail_set_3D_sample_effects_level(u32 h, float n) { with(h, [&](Voice &v) { v.echo = std::clamp(n, 0.f, 1.f); }); }
 
 // ---- The provider of 3D sound and the listener. Their numbers stay clear of those of the voices.
 static u32 ail_enumerate_3D_providers(u32 *next, u32 *provider, u32 *name) {
-    static u32 text;
-    if (*next) return 0;
-    if (!text) { const char s[] = "Miles Fast 2D Positional Audio"; text = guest_alloc(sizeof s); std::memcpy(at(text), s, sizeof s); }     // the one the game always accepts
-    *next = 1; *provider = 1; *name = text;
+    // Two names from soundprovider.2da: the plain one, which the game always accepts, and the one for which it asks for the echo of rooms
+    static const char *const names[] = {"Miles Fast 2D Positional Audio", "Creative Labs EAX 3 (TM)"};
+    static u32 text[2];
+    const u32 i = *next;
+    if (i >= 2) return 0;
+    if (!text[i]) { const size_t n = std::strlen(names[i]) + 1; text[i] = guest_alloc(u32(n)); std::memcpy(at(text[i]), names[i], n); }
+    *next = *provider = i + 1; *name = text[i];
     return 1;
 }
-static u32 ail_open_3D_provider(u32) { return 0; }
+static u32 provider_now;
+static u32 ail_open_3D_provider(u32 p) { provider_now = p; note("sound in space: %s", p == 2 ? "with the echo of rooms" : "without echo"); return 0; }
 static void ail_close_3D_provider(u32) {}
 static u32 ail_open_3D_listener(u32) { return 2; }
 static void ail_close_3D_listener(u32) {}
@@ -371,8 +399,15 @@ static void ail_set_3D_orientation(u32 h, float x, float y, float z, float ux, f
 }
 static void ail_set_3D_rolloff_factor(u32, float n) { std::lock_guard<std::mutex> l(lock); rolloff = n; }
 static void ail_set_3D_provider_preference(u32, const char *, u32) {}
-static void ail_set_room_type(u32, i32) {}
-static i32 ail_3D_room_type(u32) { return -1; }        // no echo of rooms
+static void set_room(int which, i32 type) {
+    if (type < 0 || type > 22) type = 0;
+    std::lock_guard<std::mutex> l(lock);
+    if (room_type[which] != type) note("room for %s: %d", which ? "streams" : "sounds", type);
+    room_type[which] = type;
+}
+static void ail_set_3D_room_type(u32, i32 type) { set_room(0, provider_now == 2 ? type : 0); }
+static void ail_set_digital_master_room_type(u32, i32 type) { set_room(1, type); }
+static i32 ail_3D_room_type(u32) { if (provider_now != 2) return -1; std::lock_guard<std::mutex> l(lock); return room_type[0]; }
 
 // ---- Streams: music, voices and long sounds. The name is a path, or an open file as \\\\handle,size (the game writes four backslashes)
 static u32 ail_open_stream(u32, const char *name, i32) {
@@ -418,7 +453,7 @@ static void ail_set_stream_volume_pan(u32 h, float n, float pan) {
     if (!(n > 0)) n = 0;        // beyond the reach of a sound the game takes a power of a negative number, and passes NaN
     ail_set_volume_levels(h, n * std::min(1.f, 2 * (1 - pan)), n * std::min(1.f, 2 * pan));
 }
-static void ail_set_stream_reverb_levels(u32, float, float) {}
+static void ail_set_stream_reverb_levels(u32 h, float, float wet) { with(h, [&](Voice &v) { v.echo = std::clamp(wet, 0.f, 1.f); }); }
 
 u32 feed_open(int channels, int rate) {
     if (!device || channels < 1 || channels > 2 || rate < 1) return 0;
@@ -455,7 +490,7 @@ static const Import list[] = {
     AIL(set_3D_sample_volume, 8), AIL(set_3D_sample_distances, 12), AIL(set_3D_sample_obstruction, 8), AIL(set_3D_sample_effects_level, 8),
     AIL(enumerate_3D_providers, 12), AIL(open_3D_provider, 4), AIL(close_3D_provider, 4), AIL(open_3D_listener, 4), AIL(close_3D_listener, 4),
     AIL(set_3D_position, 16), AIL(set_3D_orientation, 28), AIL(set_3D_rolloff_factor, 8), AIL(set_3D_provider_preference, 12),
-    AS(set_3D_room_type, 8, ail_set_room_type), AS(set_digital_master_room_type, 8, ail_set_room_type), AIL(3D_room_type, 4),
+    AIL(set_3D_room_type, 8), AIL(set_digital_master_room_type, 8), AIL(3D_room_type, 4),
     AIL(open_stream, 12), AIL(start_stream, 4), AIL(pause_stream, 8), AIL(stream_position, 4), AIL(set_stream_position, 8), AIL(stream_ms_position, 12),
     AIL(set_stream_volume_pan, 12), AIL(set_stream_reverb_levels, 12),
 };

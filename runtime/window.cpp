@@ -1,5 +1,6 @@
 // user32, gdi32 and imm32 for a program with one or two windows, and DirectInput, on SDL 2.
 #include "display.hpp"
+#include "pad.hpp"
 #include "window.hpp"
 #include <SDL.h>
 #include <cmath>
@@ -118,6 +119,49 @@ static void mouse_at(i32 x, i32 y) {      // from the window to the picture of t
     mouse_x = place(x - f.x, f.width, f.game_width); mouse_y = place(y - f.y, f.height, f.game_height);
 }
 
+// ---- What the user does, from the devices of the system or from a controller (pad.cpp)
+void input_key(int scancode, bool down, bool repeat, bool alt) {
+    std::lock_guard<std::recursive_mutex> g(lock);
+    const Key *k = key_of(scancode);
+    if (!k) return;
+    if (!repeat) { key_state[k->dik] = down ? 0x80 : 0; record(false, k->dik, down ? 0x80 : 0); }
+    u32 info = 1 | u32(k->dik & 0x7f) << 16 | (k->dik & 0x80 ? 1u << 24 : 0) | (repeat || !down ? 1u << 30 : 0) | (down ? 0 : 1u << 31);
+    post(main_window, (alt ? 0x104 : 0x100) + !down, k->vk, info);
+    if (down && (k->vk == 8 || k->vk == 9 || k->vk == 13 || k->vk == 27)) post(main_window, 0x102, k->vk, info);
+}
+// Menus choose what is under the pointer, whatever the arrows did: with a controller it waits at the bottom, out of sight
+static bool parked; static i32 parked_x, parked_y;
+void input_park() {
+    std::lock_guard<std::recursive_mutex> g(lock);
+    Window *w = find(main_window);
+    if (!w || parked) return;
+    parked = true; parked_x = mouse_x; parked_y = mouse_y;
+    mouse_x = (w->place.right - w->place.left) / 2; mouse_y = w->place.bottom - w->place.top - 1;     // at the sides it would turn the camera
+    post(main_window, 0x200, mouse_buttons(), xy(mouse_x, mouse_y));
+}
+void input_motion(int x, int y, bool pointer) {
+    std::lock_guard<std::recursive_mutex> g(lock);
+    if (pointer && parked) { mouse_x = parked_x; mouse_y = parked_y; }
+    parked = false;
+    if (pointer) if (Window *w = find(main_window)) {      // not from the mouse: its place on the screen stays where it is
+        mouse_x = std::clamp(mouse_x + x, 0, std::max(w->place.right - w->place.left - 1, 0)); mouse_y = std::clamp(mouse_y + y, 0, std::max(w->place.bottom - w->place.top - 1, 0));
+    }
+    axis[0] += x; axis[1] += y;
+    if (x) record(true, 0, u32(x));
+    if (y) record(true, 4, u32(y));
+    post(main_window, 0x200, mouse_buttons(), xy(mouse_x, mouse_y));
+}
+void input_button(int b, bool down) {
+    std::lock_guard<std::recursive_mutex> g(lock);
+    button_state[b] = down ? 0x80 : 0; record(true, 12 + u32(b), down ? 0x80 : 0);
+    if (b < 3) post(main_window, (b == 0 ? 0x201 : b == 1 ? 0x204 : 0x207) + !down, mouse_buttons(), xy(mouse_x, mouse_y));
+}
+void input_wheel(int steps) {
+    std::lock_guard<std::recursive_mutex> g(lock);
+    axis[2] += steps * 120; record(true, 8, u32(steps * 120));
+    post(main_window, 0x20a, u32(steps * 120) << 16 | mouse_buttons(), xy(mouse_x, mouse_y));
+}
+
 void input_poll() {
     VideoTurn turn;
     std::lock_guard<std::recursive_mutex> g(lock);
@@ -135,13 +179,7 @@ void input_poll() {
             break;
         }
         case SDL_KEYDOWN: case SDL_KEYUP: {
-            const Key *k = key_of(e.key.keysym.scancode);
-            if (!k) break;
-            bool down = e.type == SDL_KEYDOWN, alt = e.key.keysym.mod & KMOD_ALT;
-            if (!e.key.repeat) { key_state[k->dik] = down ? 0x80 : 0; record(false, k->dik, down ? 0x80 : 0); }
-            u32 info = 1 | u32(k->dik & 0x7f) << 16 | (k->dik & 0x80 ? 1u << 24 : 0) | (e.key.repeat || !down ? 1u << 30 : 0) | (down ? 0 : 1u << 31);
-            post(main_window, (alt ? 0x104 : 0x100) + !down, k->vk, info);
-            if (down && (k->vk == 8 || k->vk == 9 || k->vk == 13 || k->vk == 27)) post(main_window, 0x102, k->vk, info);
+            input_key(e.key.keysym.scancode, e.type == SDL_KEYDOWN, e.key.repeat, e.key.keysym.mod & KMOD_ALT);
             break;
         }
         case SDL_TEXTINPUT:
@@ -152,24 +190,19 @@ void input_poll() {
             break;
         case SDL_MOUSEMOTION:
             mouse_at(e.motion.x, e.motion.y);
-            axis[0] += e.motion.xrel; axis[1] += e.motion.yrel;
-            if (e.motion.xrel) record(true, 0, u32(e.motion.xrel));
-            if (e.motion.yrel) record(true, 4, u32(e.motion.yrel));
-            post(main_window, 0x200, mouse_buttons(), xy(mouse_x, mouse_y));
+            input_motion(e.motion.xrel, e.motion.yrel, false);
             break;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
             int b = e.button.button == SDL_BUTTON_LEFT ? 0 : e.button.button == SDL_BUTTON_RIGHT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : 3;
-            bool down = e.type == SDL_MOUSEBUTTONDOWN;
             mouse_at(e.button.x, e.button.y);
-            button_state[b] = down ? 0x80 : 0; record(true, 12 + u32(b), down ? 0x80 : 0);
-            if (b < 3) post(main_window, (b == 0 ? 0x201 : b == 1 ? 0x204 : 0x207) + !down, mouse_buttons(), xy(mouse_x, mouse_y));
+            input_button(b, e.type == SDL_MOUSEBUTTONDOWN);
             break;
         }
         case SDL_MOUSEWHEEL:
-            axis[2] += e.wheel.y * 120; record(true, 8, u32(e.wheel.y * 120));
-            post(main_window, 0x20a, u32(e.wheel.y * 120) << 16 | mouse_buttons(), xy(mouse_x, mouse_y));
+            input_wheel(e.wheel.y);
             break;
     }
+    { Window *w = find(main_window); pad_poll(w && w->active); }
     // The game stops a movie when another program comes to the front, not when it changes between its own windows
     if (focus_lost && SDL_GetTicks() - focus_lost > 250) {
         focus_lost = 0;
@@ -191,6 +224,7 @@ static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 s
     selftest();
     if (!classes.count(cls)) { note("no window class %s", cls); return 0; }
     if (!SDL_WasInit(SDL_INIT_VIDEO) && SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) stop("SDL: %s", SDL_GetError());
+    pad_start();
     if (w == i32(0x80000000)) w = 640;
     if (h == i32(0x80000000)) h = 480;
     if (x == i32(0x80000000)) x = y = 0;

@@ -3,6 +3,12 @@
 struct SDL_Window;
 SDL_Window *sdl_window();       // the visible window of the game, or a hidden one for a context
 void input_poll();              // reads the events of the system; only on the first thread
+// What a controller does as if it were the keyboard or the mouse. Keys: scan codes of SDL; buttons: left, right, middle
+void input_key(int scancode, bool down, bool repeat = false, bool alt = false);
+void input_motion(int x, int y, bool pointer);  // pointer: moves the arrow of the game too
+void input_park();              // puts the pointer out of the way until it moves again
+void input_button(int button, bool down);
+void input_wheel(int steps);
 SDL_Window *sdl_window_of(u32 window);
 u32 window_samples(SDL_Window *w);              // for each pixel: 1, or more for antialiasing. Comes from the pixel format: 1, 2, 3, 4 for 1, 2, 4, 8
 // Movies have their own window and thread. On X11 all threads share one queue of events, and SDL waits there

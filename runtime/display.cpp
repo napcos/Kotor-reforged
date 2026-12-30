@@ -1,6 +1,7 @@
 // Modern screens: what the program assumes about sizes, replaced.
 #include "display.hpp"
 #include "files.hpp"
+#include "settings.hpp"
 #include "window.hpp"
 #include <SDL.h>
 #include <algorithm>
@@ -9,34 +10,21 @@
 #include <string>
 #include <strings.h>
 
-static std::string setting(const char *file, const char *section, const char *name) {
-    FILE *f = fopen(host_path(file).c_str(), "rb");
-    if (!f) return "";
-    char line[512];
-    bool here = false;
-    std::string found;
-    const size_t n = std::strlen(name), m = std::strlen(section);
-    while (fgets(line, sizeof line, f)) {
-        if (line[0] == '[') here = !strncasecmp(line + 1, section, m) && line[m + 1] == ']';
-        else if (here && !strncasecmp(line, name, n) && line[n] == '=') { line[strcspn(line, "\r\n")] = 0; found = line + n + 1; break; }
-    }
-    fclose(f);
-    return found;
-}
-static int game_setting(const char *name, int otherwise) { std::string v = setting(".\\swkotor.ini", "Graphics Options", name); return v.empty() ? otherwise : std::atoi(v.c_str()); }
+static int game_setting(const char *name, int otherwise) { return setting(GAME_SETTINGS, "Graphics Options", name, otherwise); }
 
 // Our own settings, next to the ones of the game
-constexpr const char *OURS = ".\\kotor-reforged.ini";
 static int interface_size = 75; static PictureSize wanted{};
 static void settings_write() {
-    FILE *f = fopen(host_path(OURS).c_str(), "wb");
-    if (!f) { note("cannot write the settings"); return; }
-    fprintf(f, "[KOTOR Reforged]\r\n; Risoluzione dell'immagine, per esempio 1920x1080. 0x0: quella dello schermo. Si sceglie anche dalle opzioni del gioco\r\nResolution=%dx%d\r\n"
-               "; Grandezza di scritte, menu e icone, da 25 a 100. 100: grandi come nel gioco originale a 800x600\r\nInterface=%d\r\n", wanted.width, wanted.height, interface_size);
-    fclose(f);
+    if (FILE *f = fopen(host_path(OUR_SETTINGS).c_str(), "rb")) fclose(f);
+    else if ((f = fopen(host_path(OUR_SETTINGS).c_str(), "wb"))) {
+        fputs("[KOTOR Reforged]\r\n; Resolution: dell'immagine, per esempio 1920x1080. 0x0: quella dello schermo. Si sceglie anche dal launcher e dalle opzioni del gioco\r\n"
+              "; Interface: grandezza di scritte, menu e icone, da 25 a 100. 100: grandi come nel gioco originale a 800x600\r\n", f);
+        fclose(f);
+    }
+    settings_change(OUR_SETTINGS, "KOTOR Reforged", {{"Resolution", std::to_string(wanted.width) + "x" + std::to_string(wanted.height)}, {"Interface", std::to_string(interface_size)}});
 }
 static void settings_read() {
-    const std::string size = setting(OURS, "KOTOR Reforged", "Resolution"), part = setting(OURS, "KOTOR Reforged", "Interface");
+    const std::string size = setting(OUR_SETTINGS, "KOTOR Reforged", "Resolution"), part = setting(OUR_SETTINGS, "KOTOR Reforged", "Interface");
     if (std::sscanf(size.c_str(), "%dx%d", &wanted.width, &wanted.height) != 2 || wanted.width < 320 || wanted.height < 240) wanted = {};
     if (!part.empty()) interface_size = std::clamp(std::atoi(part.c_str()), 25, 100);
     if (size.empty() || part.empty()) settings_write();
