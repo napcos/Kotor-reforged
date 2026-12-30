@@ -417,6 +417,9 @@ static u32 di_release(u32 self) { std::lock_guard<std::recursive_mutex> g(lock);
 
 static u32 dev_caps(u32 self, u32 *c) { bool m = devices[self].mouse; c[1] = 1; c[2] = m ? 0x112 : 0x413; c[3] = m ? 3 : 0; c[4] = m ? 4 : 128; c[5] = 0; return 0; }
 static u32 dev_set_property(u32 self, u32 property, const u32 *header) { if (property == 1) devices[self].buffer = header[4]; return 0; }
+#ifdef _WIN32
+extern "C" __declspec(dllimport) int __stdcall GetKeyNameTextA(long, char *, int);
+#endif
 // The game shows the names of the keys, in the language of the system
 static bool key_name(u32 dik, char *name, size_t size) {
     const Key *key = nullptr;
@@ -484,10 +487,6 @@ static u32 dev_data(u32 self, u32 size, u32 *out, u32 *count, u32 flags) {
     return lost ? 1 : 0;
 }
 static u32 dev_info(u32 self, u32 *i) { u32 size = i[0]; std::memset(i + 1, 0, size - 4); i[9] = devices[self].mouse ? 0x112 : 0x413; std::strcpy(reinterpret_cast<char *>(i + 10), devices[self].mouse ? "Mouse" : "Keyboard"); return 0; }
-
-#ifdef _WIN32
-extern "C" __declspec(dllimport) int __stdcall GetKeyNameTextA(long, char *, int);
-#endif
 
 static u32 make_device(bool mouse) {
     static const Handler methods[] = {
