@@ -17,3 +17,4 @@ Copied from <https://github.com/M-HT/SR>, directory `SRW`, commit `ac690ddf3010b
 - `jecxz` becomes a short jump over a near one, because its target can be too far.
 - Fix: `mov fs:[...], esp` stored the 64-bit `esp` instead of the stack register of the program (`r11d`).
 - Fix: the SSE2 `movsd` and `cmpsd` were written as the string instructions of the same name.
+- Fix: of more than 15 `push` or `pop` instructions in a row, only the last 15 were written.

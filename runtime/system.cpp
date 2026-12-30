@@ -71,7 +71,7 @@ static void win_GlobalMemoryStatus(u32 *s) {
 struct Waitable : Object { bool set = false, manual = true; };
 struct Event : Waitable {};
 struct Mutex : Waitable { u32 owner = 0, count = 0; };
-struct Thread : Waitable { u32 code = 259; std::atomic<bool> go{false}; u32 id = 0; };
+struct Thread : Waitable { u32 code = 259; bool go = false; u32 id = 0; };  // go: resumed and not yet suspended again
 static std::mutex wait_lock;
 static std::condition_variable wait_change;
 static std::map<std::string, u32> names;
@@ -112,9 +112,20 @@ static u32 win_CreateMutexA(u32, u32 own, const char *name) {
     if (name) names[name] = h;
     return h;
 }
+// The loading threads suspend themselves when they have no work. A resume that comes just before
+// that is kept, so the work it announces is not lost, as can happen on Windows.
+static void park() {
+    std::unique_lock<std::mutex> l(wait_lock);
+    wait_change.wait(l, [] { return self->go; });
+    self->go = false;
+}
+static u32 win_SuspendThread(u32 h) {
+    if (!self || handle_get(h) != self) { note("SuspendThread for another thread is not supported"); return fail(5, 0xffffffff); }
+    park();
+    return 0;
+}
 static u32 win_CreateThread(u32, u32 stack, u32 function, u32 parameter, u32 flags, u32 *id) {
     auto t = std::make_shared<Thread>();
-    t->go = !(flags & 4);
     u32 h = handle_new(t);
     std::atomic<u32> started{0};
     std::thread([=, &started] {
@@ -122,7 +133,7 @@ static u32 win_CreateThread(u32, u32 stack, u32 function, u32 parameter, u32 fla
         thread_start(std::max(stack, 0x100000u));
         t->id = guest->id;
         started = guest->id;
-        { std::unique_lock<std::mutex> l(wait_lock); wait_change.wait(l, [&] { return t->go.load(); }); }
+        if (flags & 4) park();
         u32 code = u32(call(function, parameter));
         { std::lock_guard<std::mutex> l(wait_lock); t->code = code; t->set = true; }
         wait_change.notify_all();
@@ -146,7 +157,6 @@ static u32 win_ResumeThread(u32 h) {
     wait_change.notify_all();
     return 1;
 }
-static u32 win_SuspendThread(u32) { note("SuspendThread does nothing"); return 0; }
 static u32 win_GetExitCodeThread(u32 h, u32 *code) { auto t = std::dynamic_pointer_cast<Thread>(handle_get(h)); if (!t) return fail(6); *code = t->code; return 1; }
 static u32 win_SetThreadPriority(u32, i32) { return 1; }
 static u32 win_GetCurrentThread() { return 0xfffffffe; }

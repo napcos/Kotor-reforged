@@ -318,12 +318,15 @@ extern "C" void guest_fault(Guest *g, u32) {
     raise(fault.code, 0, fault.count, fault.info);
 }
 static u32 fault_stub;
+static bool of_program(u64 rip) {   // also when it jumped to an address without code
+    return (rip >= text_start && rip < text_start + text_size) || rip < 0x10000;
+}
 static void on_fault(Guest &g) { guest_fault(&g, 0); }
 
 #ifdef _WIN32
 static LONG CALLBACK handler(EXCEPTION_POINTERS *p) {
     CONTEXT &c = *p->ContextRecord; EXCEPTION_RECORD &r = *p->ExceptionRecord;
-    if (!guest || c.Rip < text_start || c.Rip >= text_start + text_size) return EXCEPTION_CONTINUE_SEARCH;
+    if (!guest || !of_program(c.Rip)) return EXCEPTION_CONTINUE_SEARCH;
     fault.code = r.ExceptionCode; fault.count = r.NumberParameters < 2 ? r.NumberParameters : 2;
     for (u32 i = 0; i < fault.count; i++) fault.info[i] = u32(r.ExceptionInformation[i]);
     guest->eip = u32(c.Rip); c.R11 = u32(c.R11);
@@ -335,7 +338,7 @@ static LONG CALLBACK handler(EXCEPTION_POINTERS *p) {
 static void handler(int number, siginfo_t *s, void *p) {
     auto &c = static_cast<ucontext_t *>(p)->uc_mcontext.gregs;
     u64 rip = c[REG_RIP];
-    if (!guest || rip < text_start || rip >= text_start + text_size) {
+    if (!guest || !of_program(rip)) {
         if (guest) {
             fprintf(stderr, "kotor: signal %d in the runtime at %llx, address %p, last import from:\n", number, (unsigned long long)rip, s->si_addr);
             backtrace(guest->esp);

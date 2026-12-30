@@ -7,12 +7,12 @@ Progetto amatoriale, non affiliato ai titolari del gioco. Serve la propria copia
 
 ## Stato
 
-Non si può ancora giocare. Fatto finora, sull'eseguibile GOG 1.03:
+Si entra nel gioco, ma senza audio né filmati. Fatto finora, sull'eseguibile GOG 1.03:
 
 - Tutto il codice (circa 24.000 funzioni) è convertito in x64 e collegato in `kotor.img`, uguale per Linux e Windows.
 - `runtime` sostituisce Windows per il programma convertito: file, memoria, thread, finestra, tastiera, mouse, eccezioni e OpenGL, con SDL 2.
-- Con i dati del gioco si arriva al menu principale su Linux e, con Wine, nella versione Windows. Funzionano mouse, Opzioni e l'inizio della creazione del personaggio; la tastiera è stata provata solo su Linux e solo con Esc. L'ingresso nel gioco non è stato provato.
-- Con `Use Small Fonts=0` e senza `patch.erf`, quattro voci del menu non si vedono: il carattere grande è alto 16 punti e il riquadro 14. Con `Use Small Fonts=1` si vedono tutte. Resta da provare con `patch.erf`, che il gioco cerca all'avvio.
+- Con i dati del gioco si arriva dal menu alla prima zona (Endar Spire), su Linux e, con Wine, nella versione Windows. Provati: creazione rapida del personaggio, scena iniziale, dialoghi, movimento, inventario, salvataggio rapido e caricamento. Il resto della partita (combattimento, altre zone) non è stato provato.
+- Servono anche `patch.erf`, `modules`, `rims` e `lips`. Senza `patch.erf` quattro voci del menu non si vedono.
 - La grafica passa da Vulkan tramite Zink, il driver di Mesa che traduce OpenGL. Non è ancora un motore Vulkan scritto apposta.
 
 Mancano audio (`mss32`), filmati (`binkw32`), joystick e schermo intero. L'eseguibile Steam è cifrato e non è ancora supportato. La versione Windows non è stata provata su un vero Windows.

@@ -74,7 +74,7 @@ u32 attributes(const fs::path &p) {
 }
 bool matches(const char *p, const char *s) {
     for (; *p; p++, s++) {
-        if (*p == '*') { while (*p == '*') p++; if (!*p) return true; for (; *s; s++) if (matches(p, s)) return true; return *p == '.' && !p[1]; }
+        if (*p == '*') { while (*p == '*') p++; if (!*p) return true; for (; *s; s++) if (matches(p, s)) return true; return !std::strcmp(p, ".") || !std::strcmp(p, ".*"); }   // "*.*" also means names without a dot
         if (!*s) return p[0] == '.' && p[1] == '*' && !p[2];
         if (*p != '?' && *p != *s) return false;
     }

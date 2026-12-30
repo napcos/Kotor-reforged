@@ -239,6 +239,8 @@ static int SR_replace_stack_register(char *cResult, const char *cOrigOutput, enu
     return 1;
 }
 
+#define MAX_MERGED 256
+
 static int SR_merge_push_pop(enum ud_mnemonic_code mnemonic, enum ud_type *base_reg, int max_regs, unsigned int Entry, output_data *output, region_data *region)
 {
     int num_regs;
@@ -292,6 +294,11 @@ static int SR_merge_push_pop(enum ud_mnemonic_code mnemonic, enum ud_type *base_
             num_regs++;
         }
         else break;
+    }
+
+    if (num_regs == max_regs)
+    {
+        fprintf(stderr, "Error: too many push or pop instructions in a row - %i - %i\n", Entry, (unsigned int)output->ofs);
     }
 
     return num_regs;
@@ -1195,11 +1202,11 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
                         }
                         else
                         {
-                            enum ud_type base_reg[15];
+                            enum ud_type base_reg[MAX_MERGED];
                             int num_regs, reg_index;
 
                             // merge multiple pop instructions
-                            num_regs = SR_merge_push_pop(UD_Ipop, base_reg, 15, Entry, output, region);
+                            num_regs = SR_merge_push_pop(UD_Ipop, base_reg, MAX_MERGED, Entry, output, region);
 
                             if (num_regs)
                             {
@@ -1317,11 +1324,11 @@ int SR_disassemble_x64_instruction(unsigned int Entry, output_data *output, regi
                         }
                         else
                         {
-                            enum ud_type base_reg[15];
+                            enum ud_type base_reg[MAX_MERGED];
                             int num_regs;
 
                             // merge multiple push instructions
-                            num_regs = SR_merge_push_pop(UD_Ipush, base_reg, 15, Entry, output, region);
+                            num_regs = SR_merge_push_pop(UD_Ipush, base_reg, MAX_MERGED, Entry, output, region);
                             if (num_regs)
                             {
                                 OUTPUT_STRING("PUSH32");
