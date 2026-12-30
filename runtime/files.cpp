@@ -142,6 +142,13 @@ static u32 win_ReadFile(u32 h, void *to, u32 n, u32 *done, u32) {
     if (done) *done = got;
     return 1;
 }
+std::vector<u8> handle_read(u32 h, u32 size) {
+    std::vector<u8> data(size);
+    u32 done = 0;
+    win_ReadFile(h, data.data(), size, &done, 0);
+    data.resize(done);
+    return data;
+}
 static u32 win_WriteFile(u32 h, const void *from, u32 n, u32 *done, u32) {
     auto f = file(h);
     if (!f) return fail(6);

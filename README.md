@@ -7,15 +7,16 @@ Progetto amatoriale, non affiliato ai titolari del gioco. Serve la propria copia
 
 ## Stato
 
-Si entra nel gioco, ma senza audio né filmati. Fatto finora, sull'eseguibile GOG 1.03:
+Si entra nel gioco, con gli effetti sonori ma senza filmati. Fatto finora, sull'eseguibile GOG 1.03:
 
 - Tutto il codice (circa 24.000 funzioni) è convertito in x64 e collegato in `kotor.img`, uguale per Linux e Windows.
 - `runtime` sostituisce Windows per il programma convertito: file, memoria, thread, finestra, tastiera, mouse, eccezioni e OpenGL, con SDL 2.
 - Con i dati del gioco si arriva dal menu alla prima zona (Endar Spire), su Linux e, con Wine, nella versione Windows. Provati: creazione rapida del personaggio, scena iniziale, dialoghi, movimento, inventario, salvataggio rapido e caricamento. Il resto della partita (combattimento, altre zone) non è stato provato.
+- L'audio sostituisce la libreria Miles (`mss32`) con un mixer nostro: effetti, suoni 3D e streaming MP3 e WAV. Provato registrando l'uscita, su Linux e con Wine: menu, ambiente e, solo su Linux, i passi in 3D. Musica e voci sono state provate solo con un MP3 di prova, non con i file originali (`streammusic`, `streamsounds`, `streamwaves`). Manca l'eco delle stanze.
 - Servono anche `patch.erf`, `modules`, `rims` e `lips`. Senza `patch.erf` quattro voci del menu non si vedono.
 - La grafica passa da Vulkan tramite Zink, il driver di Mesa che traduce OpenGL. Non è ancora un motore Vulkan scritto apposta.
 
-Mancano audio (`mss32`), filmati (`binkw32`), joystick e schermo intero. L'eseguibile Steam è cifrato e non è ancora supportato. La versione Windows non è stata provata su un vero Windows.
+Mancano filmati (`binkw32`), joystick e schermo intero. L'eseguibile Steam è cifrato e non è ancora supportato. La versione Windows non è stata provata su un vero Windows.
 
 `tools/compare.py` esegue ogni funzione, originale e convertita, con gli stessi valori casuali: ne risultano diverse circa 16 per prova. Molte si fermano presto con valori casuali, quindi il confronto non copre tutto il codice.
 
