@@ -215,7 +215,7 @@ static bool prepare(Texture &t) {
 // ---- State
 struct Enables {
     bool lighting = false, light[LIGHTS] = {}, fog = false, blend = false, alpha = false, depth = false, stencil = false, two_side = false, cull = false, normalize = false,
-        color_material = false, secondary = false, vertex_program = false, fragment_shader = false, d2[UNITS] = {}, cube[UNITS] = {}, generate[UNITS][4] = {};
+        color_material = false, secondary = false, vertex_program = false, fragment_shader = false, d1[UNITS] = {}, d2[UNITS] = {}, cube[UNITS] = {}, generate[UNITS][4] = {};
 };
 struct ColorState { u32 source = 1, destination = 0, alpha_func = 0x207; float alpha_ref = 0; bool mask[4] = {true, true, true, true}; float clear[4] = {}; };
 struct FogState { u32 mode = 0x800, coordinate = 0x8452; float density = 1, start = 0, end = 1, color[4] = {}; };
@@ -231,7 +231,7 @@ struct LightState {
     LightState() { for (float &v : light[0].diffuse) v = 1; for (float &v : light[0].specular) v = 1; }
 };
 struct TextureUnit {
-    std::shared_ptr<Texture> d2, cube;
+    std::shared_ptr<Texture> d1, d2, cube;      // d1, of one dimension, is made as a picture with one row
     u32 mode = 0x2100, rgb = 0x2100, alpha = 0x2100, source_rgb[3] = {0x1702, 0x8578, 0x8576}, source_alpha[3] = {0x1702, 0x8578, 0x8576},
         operand_rgb[3] = {0x300, 0x300, 0x302}, operand_alpha[3] = {0x302, 0x302, 0x302}, scale_rgb = 1, scale_alpha = 1, generate[4] = {0x2400, 0x2400, 0x2400, 0x2400};
 };
@@ -266,7 +266,7 @@ struct Context {
         for (auto &c : current) { c[0] = c[1] = c[2] = 0; c[3] = 1; }
         for (float &v : current[COLOR]) v = 1;
         current[NORMAL][2] = 1;
-        for (auto &u : unit) { u.d2 = texture_zero[0]; u.cube = texture_zero[1]; }
+        for (auto &u : unit) { u.d1 = u.d2 = texture_zero[0]; u.cube = texture_zero[1]; }
     }
 };
 static std::vector<std::unique_ptr<Context>> contexts;
@@ -437,7 +437,7 @@ static u32 vertex_shader(Context &x) {
         if (on.color_material) { u32 c = x.s.light.color_material; k.color_material = c == 0x1600 ? 1 : c == 0x1200 ? 2 : c == 0x1201 ? 3 : c == 0x1202 ? 4 : 5; }
     }
     k.normalize = on.normalize; k.fog_attribute = on.fog && x.s.fog.coordinate == 0x8451;
-    for (int i = 0; i < UNITS; i++) if (on.d2[i] || on.cube[i] || (on.fragment_shader && x.ati)) {
+    for (int i = 0; i < UNITS; i++) if (on.d1[i] || on.d2[i] || on.cube[i] || (on.fragment_shader && x.ati)) {
         k.units |= u8(1 << i);
         if (!plain(x.texture[i].back())) k.matrices |= u8(1 << i);
         for (int c = 0; c < 4; c++) if (on.generate[i][c]) switch (x.unit[i].generate[c]) {
@@ -465,9 +465,9 @@ static u32 fragment_shader(Context &x, Texture **used) {
     for (int i = 0; i < UNITS; i++) {
         const TextureUnit &n = x.unit[i];
         FragmentKey::Unit &t = k.unit[i];
-        if (!ati && (on.cube[i] || on.d2[i])) t.target = on.cube[i] ? 0x8513 : 0xde1;
+        if (!ati && (on.cube[i] || on.d2[i] || on.d1[i])) t.target = on.cube[i] ? 0x8513 : 0xde1;
         if (!t.target) continue;
-        Texture *p = t.target == 0x8513 ? n.cube.get() : n.d2.get();
+        Texture *p = t.target == 0x8513 ? n.cube.get() : on.d1[i] && (ati || !on.d2[i]) ? n.d1.get() : n.d2.get();     // the game leaves the other one on, for its shaders
         if (!prepare(*p)) { if (!ati) { t.target = 0; continue; } p = missing[t.target == 0x8513]; prepare(*p); }
         used[i] = p;
         if (ati) continue;
@@ -951,10 +951,11 @@ static void enable(u32 what, bool v) {
     case GL_COLOR_SUM: on.secondary = v; break;
     case GL_VERTEX_PROGRAM_ARB: on.vertex_program = v; break;
     case GL_FRAGMENT_SHADER_ATI: if (on.fragment_shader != v) x.changed = true; on.fragment_shader = v; break;
+    case GL_TEXTURE_1D: if (u < UNITS) on.d1[u] = v; break;
     case GL_TEXTURE_2D: if (u < UNITS) on.d2[u] = v; break;
     case GL_TEXTURE_CUBE_MAP: if (u < UNITS) on.cube[u] = v; break;
     case GL_TEXTURE_GEN_S: case GL_TEXTURE_GEN_T: case GL_TEXTURE_GEN_R: case GL_TEXTURE_GEN_Q: if (u < UNITS) on.generate[u][what - GL_TEXTURE_GEN_S] = v; break;
-    case GL_DITHER: case GL_LINE_SMOOTH: case GL_POINT_SMOOTH: case GL_POLYGON_SMOOTH: case GL_MULTISAMPLE: case GL_TEXTURE_1D: break;
+    case GL_DITHER: case GL_LINE_SMOOTH: case GL_POINT_SMOOTH: case GL_POLYGON_SMOOTH: case GL_MULTISAMPLE: break;
     default: { static std::set<u32> said; if (said.insert(what).second) note("glEnable/glDisable %x is not made", what); }
     }
 }
@@ -992,7 +993,7 @@ static void win_glPopAttrib() {
     if (m & GL_TRANSFORM_BIT) { x.s.matrix_mode = o.matrix_mode; x.s.on.normalize = o.on.normalize; }
     if (m & GL_LINE_BIT) x.s.line = o.line;
     if (m & GL_POINT_BIT) x.s.point = o.point;
-    if (m & GL_TEXTURE_BIT) { x.s.unit = o.unit; for (int i = 0; i < UNITS; i++) { x.s.on.d2[i] = o.on.d2[i]; x.s.on.cube[i] = o.on.cube[i]; std::memcpy(x.s.on.generate[i], o.on.generate[i], sizeof o.on.generate[i]); } }
+    if (m & GL_TEXTURE_BIT) { x.s.unit = o.unit; for (int i = 0; i < UNITS; i++) { x.s.on.d1[i] = o.on.d1[i]; x.s.on.d2[i] = o.on.d2[i]; x.s.on.cube[i] = o.on.cube[i]; std::memcpy(x.s.on.generate[i], o.on.generate[i], sizeof o.on.generate[i]); } }
     x.changed = true;
 }
 static void win_glAlphaFunc(u32 f, float r) { Context &x = cx(); x.s.color.alpha_func = f; if (x.s.color.alpha_ref != r) { x.s.color.alpha_ref = r; x.changed = true; } }
@@ -1210,7 +1211,7 @@ static void win_glGetBufferPointervARB(u32 t, u32, u32 *out) { TURN; *out = buff
 static void win_glGetBufferParameterivARB(u32 t, u32 what, i32 *out) { TURN; *out = what == GL_BUFFER_SIZE ? i32(buffer_of(t).second) : 0; }
 
 // ---- Textures
-static std::shared_ptr<Texture> &bound_texture(u32 target) { Context &x = cx(); TextureUnit &u = x.unit[std::min<u32>(x.s.unit, UNITS - 1)]; return target == GL_TEXTURE_2D ? u.d2 : u.cube; }
+static std::shared_ptr<Texture> &bound_texture(u32 target) { Context &x = cx(); TextureUnit &u = x.unit[std::min<u32>(x.s.unit, UNITS - 1)]; return target == GL_TEXTURE_2D ? u.d2 : target == GL_TEXTURE_1D ? u.d1 : u.cube; }
 static void win_glActiveTextureARB(u32 t) { cx().s.unit = t - 0x84c0; }
 static std::set<u32> free_names;        // the game has lists by the number of the texture, for numbers up to 5000: they must be used again
 static void win_glGenTextures(u32 n, u32 *out) {
@@ -1226,14 +1227,14 @@ static void win_glDeleteTextures(u32 n, const u32 *in) {
         if (*in && *in < next_texture) free_names.insert(*in);
         auto t = textures.find(*in);
         if (t == textures.end()) continue;
-        for (auto &c : contexts) if (c) for (TextureUnit &u : c->unit) { if (u.d2 == t->second) u.d2 = texture_zero[0]; if (u.cube == t->second) u.cube = texture_zero[1]; }
+        for (auto &c : contexts) if (c) for (TextureUnit &u : c->unit) { if (u.d1 == t->second) u.d1 = texture_zero[0]; if (u.d2 == t->second) u.d2 = texture_zero[0]; if (u.cube == t->second) u.cube = texture_zero[1]; }
         textures.erase(t);
     }
 }
 static u32 win_glIsTexture(u32 t) { TURN; return textures.count(t); }
 static void win_glBindTexture(u32 target, u32 name) {
     TURN;
-    if (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP) return;
+    if (target != GL_TEXTURE_1D && target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP) return;
     if (!name) { bound_texture(target) = texture_zero[target == GL_TEXTURE_CUBE_MAP]; return; }
     auto &t = textures[name];
     if (!t) { t = std::make_shared<Texture>(); t->cube = target == GL_TEXTURE_CUBE_MAP; next_texture = std::max(next_texture, name + 1); }
@@ -1241,7 +1242,7 @@ static void win_glBindTexture(u32 target, u32 name) {
 }
 static void win_glTexParameteri(u32 target, u32 what, i32 v) {
     TURN;
-    if (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP) return;
+    if (target != GL_TEXTURE_1D && target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP) return;
     Texture &t = *bound_texture(target);
     u32 *p = what == GL_TEXTURE_MIN_FILTER ? &t.min : what == GL_TEXTURE_MAG_FILTER ? &t.mag : what == GL_TEXTURE_WRAP_S ? &t.wrap_s : what == GL_TEXTURE_WRAP_T ? &t.wrap_t
            : what == GL_TEXTURE_WRAP_R ? &t.wrap_r : what == GL_TEXTURE_MAX_ANISOTROPY_EXT ? &t.anisotropy : nullptr;
@@ -1339,7 +1340,7 @@ static void win_glTexImage2D(u32 target, u32 n, u32 inside, u32 w, u32 h, u32, u
     if (!n) t.scale_x = t.scale_y = 1;
     if (p && w && h) { store(t.level[face_of(target)][n], base, 0, 0, w, h, format, type, p); t.level[face_of(target)][n].given = true; }
 }
-static void win_glTexImage1D(u32, u32, u32, u32, u32, u32, u32, const void *) { static bool said; if (!said) note("textures of one dimension are not made"); said = true; }
+static void win_glTexImage1D(u32 target, u32 n, u32 inside, u32 w, u32, u32 format, u32 type, const u8 *p) { if (target == GL_TEXTURE_1D) win_glTexImage2D(target, n, inside, w, 1, 0, format, type, p); }
 static void win_glTexSubImage2D(u32 target, u32 n, u32 x, u32 y, u32 w, u32 h, u32 format, u32 type, const u8 *p) {
     TURN;
     if (n > 14 || !p) return;
