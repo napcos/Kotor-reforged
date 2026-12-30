@@ -96,6 +96,8 @@ void write_fixed() {
 }
 }
 
+static std::vector<Replacement> &replacements() { static std::vector<Replacement> all; return all; }
+Replacements::Replacements(const Replacement *list, size_t count) { replacements().insert(replacements().end(), list, list + count); }
 Table::Table(const Import *list, size_t count) { for (size_t i = 0; i < count; i++) known()[list[i].name] = list[i].handler; }
 
 void note(const char *format, ...) {
@@ -192,6 +194,10 @@ void image_load(const char *path, u32 &entry) {
     labels.resize(h[8]);
     read(labels.data(), 8 * size_t(h[8]));
     fclose(f);
+    for (const Replacement &r : replacements()) {
+        u32 from = guest_function(r.function), to = import_dynamic(r.name, r.handler);
+        Code{at<u8>(from)}.bytes({0xe9}).word(to - from - 5);
+    }
     executable(h[0], h[1]);
     for (u32 i = 0; i < MAX_IMPORTS; i++) write_stub(i);
     for (u32 i = 0; i < imports.size(); i++)

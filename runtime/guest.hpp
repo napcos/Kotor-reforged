@@ -57,6 +57,9 @@ extern bool logging;
 using Handler = void (*)(Guest &);
 struct Import { const char *name; Handler handler; };
 struct Table { Table(const Import *list, size_t count); };
+// Functions of the program that a handler takes the place of, by their address in the original
+struct Replacement { u32 function; const char *name; Handler handler; };
+struct Replacements { Replacements(const Replacement *list, size_t count); };
 u32 import_address(const char *name);   // 0 when the runtime does not have it
 u32 import_dynamic(const char *name, Handler handler);
 
