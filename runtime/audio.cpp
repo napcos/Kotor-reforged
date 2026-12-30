@@ -95,7 +95,7 @@ bool decode_wave(const u8 *p, size_t size, Sound &s) {
     return true;
 }
 
-// where the MP3 data begins, or -1: alone, inside a WAV, or after the short false WAV header of the game
+// where the MP3 data begins, or -1: alone, inside a WAV, or after the short false WAV header of many files of the game
 int find_mp3(const std::vector<u8> &d) {
     Wave w;
     if (d.size() > 58 && !std::memcmp(d.data(), "RIFF", 4)) {
@@ -381,6 +381,8 @@ static u32 ail_open_stream(u32, const char *name, i32) {
         data.resize(fread(data.data(), 1, data.size(), f)); fclose(f);
     }
     if (data.empty()) { note("no stream %s", name); return 0; }
+    const size_t trick = 0x1d6;         // many files begin with bytes that look like MP3, and hold a WAV after them
+    if (data.size() > trick + 12 && data[0] == 0xff && !std::memcmp(&data[trick], "RIFF", 4)) data.erase(data.begin(), data.begin() + trick);
     auto v = std::make_unique<Voice>();
     if (find_mp3(data) >= 0) {
         v->mp3 = std::make_unique<Mp3>(); v->mp3->data = std::move(data);
@@ -409,7 +411,10 @@ static void ail_stream_ms_position(u32 h, u32 *total, u32 *now) {
     if (total) *total = t;
     if (now) *now = n;
 }
-static void ail_set_stream_volume_pan(u32 h, float n, float pan) { ail_set_volume_levels(h, n * std::min(1.f, 2 * (1 - pan)), n * std::min(1.f, 2 * pan)); }
+static void ail_set_stream_volume_pan(u32 h, float n, float pan) {
+    if (!(n > 0)) n = 0;        // beyond the reach of a sound the game takes a power of a negative number, and passes NaN
+    ail_set_volume_levels(h, n * std::min(1.f, 2 * (1 - pan)), n * std::min(1.f, 2 * pan));
+}
 static void ail_set_stream_reverb_levels(u32, float, float) {}
 
 #define AIL(name, bytes) Import{"_AIL_" #name "@" #bytes, stdcall<ail_##name>}
