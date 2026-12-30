@@ -33,7 +33,7 @@ static bool plain(const Matrix &a) { static const Matrix one; return !std::memcm
 
 // ---- Textures. What the game gives stays in memory, because it comes a level at a time and in parts.
 struct Texture {
-    struct Level { u32 width = 0, height = 0; VkFormat format = VK_FORMAT_UNDEFINED; std::vector<u8> data; bool opaque = false, changed = false, on_card = false; };
+    struct Level { u32 width = 0, height = 0; VkFormat format = VK_FORMAT_UNDEFINED; std::vector<u8> data; bool opaque = false, changed = false, given = false; };     // given: by the program, not copied from the screen
     Level level[6][15];
     int base = 3;       // what the parts of a colour mean, a Base
     bool cube = false, make_levels = false, changed = false;
@@ -41,6 +41,7 @@ struct Texture {
     Image image; bool opaque = false;
     VkSampler sampler = nullptr, sampler_flat = nullptr;
     u32 times = 1;      // how much larger the image is than what the game gave: only for letters
+    float scale_x = 1, scale_y = 1;     // the same for a copy of the screen, which has more pixels than the game believes
     ~Texture() { image_drop(image); }
 };
 static std::map<u32, std::shared_ptr<Texture>> textures;
@@ -104,7 +105,7 @@ static std::vector<u8> pixels_of(const Texture::Level &l) {
 }
 static bool letters(const Texture &t) {
     const Texture::Level &l = t.level[0][0];
-    return t.mag == 0x2600 && t.min == 0x2600 && !t.cube && l.width >= 128 && l.width <= 1024 && l.height <= 1024 && !l.opaque && !l.data.empty()
+    return t.mag == 0x2600 && t.min == 0x2600 && !t.cube && l.width >= 128 && l.width <= 1024 && l.height <= 1024 && !l.opaque && l.given && !l.data.empty()
         && (l.format == VK_FORMAT_R8G8B8A8_UNORM || l.format == VK_FORMAT_BC2_UNORM_BLOCK || l.format == VK_FORMAT_BC3_UNORM_BLOCK)
         && picture_sizes()[picture_size()].height > display().game_height;
 }
@@ -156,12 +157,14 @@ static bool prepare(Texture &t) {
     const u32 times = letters(t) ? 4 : 1;
     if (times > 1) big = enlarge(t.level[0][0], times);
     if (times != t.times) { t.times = times; t.sampler = t.sampler_flat = nullptr; }
-    const Texture::Level &base = times > 1 ? big : t.level[0][0];
+    const bool copy = t.scale_x != 1 || t.scale_y != 1;
+    if (copy) { big.width = u32(float(t.level[0][0].width) * t.scale_x + 0.5f); big.height = u32(float(t.level[0][0].height) * t.scale_y + 0.5f); big.format = t.level[0][0].format; big.opaque = t.level[0][0].opaque; }
+    const Texture::Level &base = times > 1 || copy ? big : t.level[0][0];
     u32 full = 1, levels = 1;
     while ((std::max(base.width, base.height) >> full) > 0) full++;
-    const bool made = (t.make_levels || times > 1) && base.format == VK_FORMAT_R8G8B8A8_UNORM;
+    const bool made = (t.make_levels || times > 1) && !copy && base.format == VK_FORMAT_R8G8B8A8_UNORM;
     if (made) levels = full;
-    else while (levels < full && levels < 15) {
+    else while (!copy && levels < full && levels < 15) {
         bool there = true;
         for (u32 f = 0; f < faces; f++) { const auto &l = t.level[f][levels]; there &= l.width == std::max(base.width >> levels, 1u) && l.height == std::max(base.height >> levels, 1u) && l.format == base.format; }
         if (!there) break;
@@ -177,7 +180,13 @@ static bool prepare(Texture &t) {
     }
     VkCommandBuffer c = commands();
     barrier(c, t.image, fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    for (u32 f = 0; f < faces; f++) for (u32 n = 0; n < (made ? 1 : levels); n++) {
+    if (copy && fresh) {
+        const VkClearColorValue none = {{0, 0, 0, 0}};
+        const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(c, t.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &none, 1, &all);
+        barrier(c, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    }
+    if (!copy) for (u32 f = 0; f < faces; f++) for (u32 n = 0; n < (made ? 1 : levels); n++) {
         Texture::Level &l = times > 1 ? big : t.level[f][n];
         if ((!l.changed && !fresh) || l.data.empty()) continue;
         Slice s = stream(u32(l.data.size()), 16);
@@ -235,6 +244,8 @@ struct Program { std::string text; bool changed = true, good = false; u32 module
 struct Ati { AtiShader shader; u32 serial = 0; };
 struct Vertex { float v[7][4]; };           // position, normal, colour, four coordinates
 
+struct Pbuffer { Target target; ~Pbuffer() { target_free(target); } };       // a picture without a window, that can become a texture
+
 struct Context {
     State s;
     std::vector<std::pair<u32, State>> saved;
@@ -247,6 +258,7 @@ struct Context {
     std::shared_ptr<Ati> ati;
     u32 mode = 0; std::vector<Vertex> vertices;
     SDL_Window *window = nullptr;
+    std::shared_ptr<Pbuffer> pbuffer;       // what it draws on, instead of the window
     bool changed = true;                    // the uniforms
     u32 error = 0;
     Context() {
@@ -292,7 +304,7 @@ template <class K, class V> using Cache = std::unordered_map<K, V, ByBytes<K>, B
 struct PipelineKey {
     u32 vertex, fragment;
     u8 topology, line_mode, cull, clockwise, blend, source, destination, mask;
-    u8 depth, depth_write, depth_func, stencil;
+    u8 depth, depth_write, depth_func, stencil, samples, pad[3];
     u8 stencil_ops[2][4];                   // fail, pass, depth fail, func
     struct { u8 format, pad; u16 stride; } slot[SLOTS];
 };
@@ -337,7 +349,7 @@ static VkPipeline pipeline(const PipelineKey &k) {
         raster.polygonMode = k.line_mode && gpu.features.fillModeNonSolid ? VkPolygonMode(k.line_mode) : VK_POLYGON_MODE_FILL;
         raster.cullMode = k.cull; raster.frontFace = k.clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE; raster.lineWidth = 1;
         VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-        samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        samples.rasterizationSamples = VkSampleCountFlagBits(k.samples);
         VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         depth.depthTestEnable = k.depth; depth.depthWriteEnable = k.depth_write; depth.depthCompareOp = VkCompareOp(k.depth_func); depth.stencilTestEnable = k.stencil;
         depth.front = {VkStencilOp(k.stencil_ops[0][0]), VkStencilOp(k.stencil_ops[0][1]), VkStencilOp(k.stencil_ops[0][2]), VkCompareOp(k.stencil_ops[0][3]), 0, 0, 0};
@@ -348,7 +360,7 @@ static VkPipeline pipeline(const PipelineKey &k) {
         VkPipelineDynamicStateCreateInfo dynamics{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, nullptr, 0, 6, dynamic};
         VkGraphicsPipelineCreateInfo c{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         c.stageCount = 2; c.pStages = stages; c.pVertexInputState = &input; c.pInputAssemblyState = &assembly; c.pViewportState = &view; c.pRasterizationState = &raster;
-        c.pMultisampleState = &samples; c.pDepthStencilState = &depth; c.pColorBlendState = &colors; c.pDynamicState = &dynamics; c.layout = layout; c.renderPass = gpu.pass;
+        c.pMultisampleState = &samples; c.pDepthStencilState = &depth; c.pColorBlendState = &colors; c.pDynamicState = &dynamics; c.layout = layout; c.renderPass = pass_of(k.samples);
         check(vkCreateGraphicsPipelines(gpu.device, pipeline_cache, 1, &c, nullptr, &p), "vkCreateGraphicsPipelines");
         if (made.size() % 25 == 0) note("%zu pipelines, %zu shaders", made.size(), modules.size() - 1);
     }
@@ -479,7 +491,7 @@ static struct Bound {           // what the command buffer has, to say it only o
     u32 frame = ~0u; Context *context = nullptr;
     Slice uniforms, environment; VkDescriptorSet set; VkPipeline pipeline; bool offsets;
     Texture *used[UNITS]; VkImageView views[UNITS]; VkSampler samplers[UNITS];
-    float viewport[4]; u32 height; float line; u32 stencil[2][3];
+    float viewport[4]; const Target *target; float line; u32 stencil[2][3];
     const Program *program;
 } bound;
 static void seen_at(const Target &t, const i32 *view, float *v) {       // where a part of the screen is seen: larger in a menu
@@ -488,8 +500,16 @@ static void seen_at(const Target &t, const i32 *view, float *v) {       // where
     v[2] = float(view[2]) * t.zoom; v[3] = float(view[3]) * t.zoom;
 }
 
+static Target *target_now(Context &x) {         // none when there is no window
+    if (x.pbuffer) { return &x.pbuffer->target; }
+    if (!x.window) return nullptr;
+    static u32 frame = ~0u; static SDL_Window *window; static Target *target;      // the size of the window is looked at once for each frame
+    if (frame != frame_number() || window != x.window) { target = target_of(x.window); commands(); frame = frame_number(); window = x.window; }
+    return target;
+}
+
 static bool ready(Context &x, Shaders &h) {     // before the vertices are put in memory
-    if (!x.window) return false;
+    if (!target_now(x)) return false;
     relieve();
     prepare(*missing[0]);
     std::memset(h.used, 0, sizeof h.used);
@@ -500,11 +520,10 @@ static bool ready(Context &x, Shaders &h) {     // before the vertices are put i
 }
 static void draw(Context &x, const Shaders &h, const Input *in, VkPrimitiveTopology topology, const Slice *index, VkIndexType index_type, u32 count, i32 first) {
     const State &s = x.s;
-    static u32 target_frame = ~0u; static SDL_Window *target_window; static Target *target;
-    if (target_frame != frame_number() || target_window != x.window) { target = target_of(x.window); commands(); target_frame = frame_number(); target_window = x.window; }
+    Target *target = target_now(x);
     VkCommandBuffer c = drawing(*target);
 
-    if (bound.frame != frame_number()) { bound = Bound(); bound.frame = frame_number(); bound.height = 0; bound.line = 0; std::memset(bound.stencil, 0xfe, sizeof bound.stencil); }
+    if (bound.frame != frame_number()) { bound = Bound(); bound.frame = frame_number(); bound.target = nullptr; bound.line = 0; std::memset(bound.stencil, 0xfe, sizeof bound.stencil); }
     bool changed_set = false;
     const u32 align = u32(std::max<VkDeviceSize>(gpu.properties.limits.minUniformBufferOffsetAlignment, 16));
     if (bound.context != &x || x.changed) {
@@ -547,7 +566,7 @@ static void draw(Context &x, const Shaders &h, const Input *in, VkPrimitiveTopol
 
     PipelineKey k;
     std::memset(&k, 0, sizeof k);
-    k.vertex = h.vertex; k.fragment = h.fragment; k.topology = u8(topology);
+    k.samples = u8(target->samples); k.vertex = h.vertex; k.fragment = h.fragment; k.topology = u8(topology);
     k.line_mode = s.polygon.mode == 0x1b01 ? VK_POLYGON_MODE_LINE : s.polygon.mode == 0x1b00 ? VK_POLYGON_MODE_POINT : 0;
     if (s.on.cull) k.cull = s.polygon.cull == 0x404 ? VK_CULL_MODE_FRONT_BIT : s.polygon.cull == 0x408 ? VK_CULL_MODE_FRONT_AND_BACK : VK_CULL_MODE_BACK_BIT;
     k.clockwise = s.polygon.front == 0x900;
@@ -564,7 +583,7 @@ static void draw(Context &x, const Shaders &h, const Input *in, VkPrimitiveTopol
     if (p != bound.pipeline) { vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p); bound.pipeline = p; }
     float v[4];
     seen_at(*target, s.viewport, v);
-    if (bound.height != target->height || std::memcmp(bound.viewport, v, sizeof v)) {
+    if (bound.target != target || std::memcmp(bound.viewport, v, sizeof v)) {
         const float x = v[0] * target->scale_x, y = float(target->height) - v[1] * target->scale_y;
         const float w = std::max(v[2], 1.0f) * target->scale_x, high = std::max(v[3], 1.0f) * target->scale_y;
         VkViewport n{x, y, w, -high, 0, 1};
@@ -573,7 +592,7 @@ static void draw(Context &x, const Shaders &h, const Input *in, VkPrimitiveTopol
         const i32 y0 = std::clamp(i32(y - high + 0.5f), 0, i32(target->height)), y1 = std::clamp(i32(y + 0.5f), y0, i32(target->height));
         VkRect2D r{{x0, y0}, {u32(x1 - x0), u32(y1 - y0)}};
         vkCmdSetScissor(c, 0, 1, &r);
-        std::memcpy(bound.viewport, v, sizeof bound.viewport); bound.height = target->height;
+        std::memcpy(bound.viewport, v, sizeof bound.viewport); bound.target = target;
     }
     if (const float line = gpu.features.wideLines ? std::clamp(s.line * target->scale_y, 1.0f, gpu.properties.limits.lineWidthRange[1]) : 1; bound.line != line) { vkCmdSetLineWidth(c, line); bound.line = line; }
     for (int i = 0; i < 2; i++) {
@@ -703,7 +722,7 @@ static void put_vertices(Context &x, u32 mode, const std::vector<Vertex> &v, con
 // The pictures behind the menus are made for 4:3. On a wider screen the picture keeps its shape in the middle,
 // and what is near its sides goes on, turned as in a mirror, to the sides of the screen. On a taller one, above and below.
 static bool widen(const Context &x, const std::vector<Vertex> &v, const Texture *t, std::vector<Vertex> &out) {
-    if (v.size() != 4 || !t || t->level[0][0].data.empty() || !x.window) return false;
+    if (v.size() != 4 || !t || t->level[0][0].data.empty() || !x.window || x.pbuffer) return false;
     Target &s = *target_of(x.window);
     const float middle = float(s.game_height) * 4 / 3 / float(s.game_width);     // how much of the width 4:3 takes; more than 1: too tall
     const i32 *view = x.s.viewport;         // the whole screen, or a panel as high as the screen in its middle: the main menu
@@ -801,6 +820,8 @@ static void closing(SDL_Window *w) {
     target_drop(w);
     for (auto &c : contexts) if (c && c->window == w) c->window = nullptr;
 }
+static std::map<u32, std::shared_ptr<Pbuffer>> pbuffers;
+constexpr u32 PBUFFER_DC = 0x7b000000;     // more than any window
 static SDL_Window *window_of_dc(u32 dc) { SDL_Window *w = dc ? sdl_window_of(dc - 1) : nullptr; return w ? w : sdl_window(); }
 static u32 win_wglCreateContext(u32 dc) {
     TURN; VideoTurn video;
@@ -821,6 +842,8 @@ static u32 win_wglMakeCurrent(u32 dc, u32 c) {
     if (c > contexts.size() || (c && !contexts[c - 1])) return 0;
     now = c ? contexts[c - 1].get() : nullptr; now_id = c; now_dc = c ? dc : 0;
     if (!now) return 1;
+    if (auto p = pbuffers.find(dc - PBUFFER_DC); p != pbuffers.end()) { now->pbuffer = p->second; return 1; }
+    now->pbuffer.reset();
     now->window = window_of_dc(dc);
     if (!now->s.viewport[2] && now->window) { now->s.viewport[2] = i32(target_of(now->window)->game_width); now->s.viewport[3] = i32(target_of(now->window)->game_height); }
     return 1;
@@ -828,10 +851,13 @@ static u32 win_wglMakeCurrent(u32 dc, u32 c) {
 static u32 win_wglShareLists(u32, u32) { return 1; }
 static u32 win_wglGetCurrentContext() { return now_id; }
 static u32 win_wglGetCurrentDC() { return now_dc; }
+static std::shared_ptr<Texture> &bound_texture(u32 target);
+static void define(Texture &t, u32 face, u32 n, u32 w, u32 h, VkFormat format, bool opaque);
+static void copy_target(Target &s, u32 target, u32 n, i32 tx, i32 ty, i32 x, i32 y, i32 w, i32 h);
 static u32 win_wglSwapIntervalEXT(i32 n) { swap_interval = n != 0; return 1; }
 static u32 win_wglGetSwapIntervalEXT() { return u32(swap_interval); }
 static u32 text(const std::string &s) { u32 p = guest_alloc(u32(s.size() + 1)); std::memcpy(at(p), s.c_str(), s.size() + 1); return p; }
-static u32 win_wglGetExtensionsStringARB(u32) { static u32 p = text("WGL_ARB_extensions_string WGL_EXT_swap_control"); return p; }
+static u32 win_wglGetExtensionsStringARB(u32) { static u32 p = text("WGL_ARB_extensions_string WGL_ARB_pixel_format WGL_ARB_multisample WGL_ARB_pbuffer WGL_ARB_render_texture WGL_ARB_make_current_read WGL_EXT_swap_control"); return p; }
 static u32 win_glGetString(u32 what) {
     static std::map<u32, u32> made;
     u32 &p = made[what];
@@ -839,13 +865,71 @@ static u32 win_glGetString(u32 what) {
         case GL_VENDOR: p = text("KOTOR Reforged"); break;
         case GL_RENDERER: p = text(std::string("Vulkan ") + gpu.properties.deviceName); break;
         case GL_VERSION: p = text("1.5.0 Vulkan"); break;
-        case GL_EXTENSIONS: p = text("GL_ARB_multitexture GL_ARB_texture_compression GL_ARB_vertex_buffer_object GL_ARB_vertex_program GL_ATI_fragment_shader GL_EXT_bgra "
+        case GL_EXTENSIONS: p = text("GL_ARB_depth_texture GL_ARB_multisample GL_ARB_multitexture GL_ARB_texture_compression GL_ARB_vertex_buffer_object GL_ARB_vertex_program GL_ATI_fragment_shader GL_EXT_bgra "
             "GL_EXT_compiled_vertex_array GL_EXT_fog_coord GL_EXT_secondary_color GL_EXT_stencil_two_side GL_EXT_texture_compression_s3tc GL_EXT_texture_cube_map "
             "GL_EXT_texture_env_combine GL_EXT_texture_filter_anisotropic GL_SGIS_generate_mipmap "); break;
         default: p = text(""); break;
     }
     return p;
 }
+
+// ---- Antialiasing and pictures without a window
+static u32 win_wglChoosePixelFormatARB(u32, const u32 *what, const float *, u32 most, u32 *formats, u32 *count) {
+    TURN;
+    u32 wanted = 1, format = 1;
+    for (; what && *what; what += 2) if (*what == 0x2042) wanted = std::max(what[1], 1u);
+    const u32 n = samples_for(wanted);
+    for (u32 i = n; i > 1; i /= 2) format++;
+    *count = n && most ? 1 : 0;
+    if (*count) *formats = format;
+    return 1;
+}
+static u32 win_wglGetPixelFormatAttribivARB(u32, i32 format, i32, u32 n, const u32 *what, i32 *out) {
+    for (u32 i = 0; i < n; i++) switch (what[i]) {
+        case 0x2042: out[i] = format > 1 ? 1 << (format - 1) : 0; break;            // samples
+        case 0x2041: case 0x2001: case 0x2010: case 0x2011: case 0x202d: case 0x2071: out[i] = what[i] != 0x2041 || format > 1; break;
+        case 0x2014: out[i] = 32; break; case 0x2015: case 0x2017: case 0x2019: case 0x201b: case 0x2023: out[i] = 8; break; case 0x2022: out[i] = 24; break;
+        case 0x2003: out[i] = 0x2027; break;
+        default: out[i] = 0;
+    }
+    return 1;
+}
+static u32 win_wglCreatePbufferARB(u32, i32, i32 w, i32 h, const i32 *) {
+    TURN;
+    static u32 next = 1;
+    if (w <= 0 || h <= 0) return 0;
+    auto p = std::make_shared<Pbuffer>();
+    target_make(p->target, u32(w), u32(h), 1);
+    p->target.game_width = u32(w); p->target.game_height = u32(h);
+    pbuffers[next] = p;
+    return next++;
+}
+static u32 win_wglGetPbufferDCARB(u32 p) { TURN; return pbuffers.count(p) ? PBUFFER_DC + p : 0; }
+static u32 win_wglReleasePbufferDCARB(u32, u32) { return 1; }
+static u32 win_wglDestroyPbufferARB(u32 p) { TURN; return pbuffers.erase(p) != 0; }
+static u32 win_wglQueryPbufferARB(u32 p, i32 what, i32 *out) {
+    TURN;
+    auto i = pbuffers.find(p);
+    if (i == pbuffers.end()) return 0;
+    *out = what == 0x2034 ? i32(i->second->target.width) : what == 0x2035 ? i32(i->second->target.height) : 0;
+    return 1;
+}
+// The game always reads from what it draws on
+static u32 win_wglMakeContextCurrentARB(u32 dc, u32, u32 c) { return win_wglMakeCurrent(dc, c); }
+// A copy: the game draws on it again only after it has released it
+static u32 win_wglBindTexImageARB(u32 p, i32) {
+    TURN;
+    auto i = pbuffers.find(p);
+    if (i == pbuffers.end()) return 0;
+    Target &s = i->second->target;
+    Texture &t = *bound_texture(GL_TEXTURE_2D);
+    const Texture::Level &l = t.level[0][0];
+    if (l.width != s.width || l.height != s.height || l.format != VK_FORMAT_R8G8B8A8_UNORM || l.opaque) { t.base = 3; define(t, 0, 0, s.width, s.height, VK_FORMAT_R8G8B8A8_UNORM, false); }
+    t.level[0][0].given = false;
+    copy_target(s, GL_TEXTURE_2D, 0, 0, 0, 0, 0, i32(s.width), i32(s.height));
+    return 1;
+}
+static u32 win_wglReleaseTexImageARB(u32, i32) { return 1; }
 
 // ---- Simple state
 static void enable(u32 what, bool v) {
@@ -1157,6 +1241,7 @@ static void win_glBindTexture(u32 target, u32 name) {
 }
 static void win_glTexParameteri(u32 target, u32 what, i32 v) {
     TURN;
+    if (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP) return;
     Texture &t = *bound_texture(target);
     u32 *p = what == GL_TEXTURE_MIN_FILTER ? &t.min : what == GL_TEXTURE_MAG_FILTER ? &t.mag : what == GL_TEXTURE_WRAP_S ? &t.wrap_s : what == GL_TEXTURE_WRAP_T ? &t.wrap_t
            : what == GL_TEXTURE_WRAP_R ? &t.wrap_r : what == GL_TEXTURE_MAX_ANISOTROPY_EXT ? &t.anisotropy : nullptr;
@@ -1240,7 +1325,7 @@ static void store(Texture::Level &l, Base base, u32 x, u32 y, u32 w, u32 h, u32 
 }
 static void define(Texture &t, u32 face, u32 n, u32 w, u32 h, VkFormat format, bool opaque) {
     Texture::Level &l = t.level[face][n];
-    l.width = w; l.height = h; l.format = format; l.opaque = opaque; l.changed = true; l.on_card = false; t.changed = true;
+    l.width = w; l.height = h; l.format = format; l.opaque = opaque; l.changed = true; l.given = false; t.changed = true;
     l.data.assign(level_bytes(l), 0);
 }
 static void win_glTexImage2D(u32 target, u32 n, u32 inside, u32 w, u32 h, u32, u32 format, u32 type, const u8 *p) {
@@ -1251,7 +1336,8 @@ static void win_glTexImage2D(u32 target, u32 n, u32 inside, u32 w, u32 h, u32, u
     const Base base = base_of(inside);
     t.base = base;
     define(t, face_of(target), n, w, h, VK_FORMAT_R8G8B8A8_UNORM, base == RGB || base == LUMINANCE);
-    if (p && w && h) store(t.level[face_of(target)][n], base, 0, 0, w, h, format, type, p);
+    if (!n) t.scale_x = t.scale_y = 1;
+    if (p && w && h) { store(t.level[face_of(target)][n], base, 0, 0, w, h, format, type, p); t.level[face_of(target)][n].given = true; }
 }
 static void win_glTexImage1D(u32, u32, u32, u32, u32, u32, u32, const void *) { static bool said; if (!said) note("textures of one dimension are not made"); said = true; }
 static void win_glTexSubImage2D(u32 target, u32 n, u32 x, u32 y, u32 w, u32 h, u32 format, u32 type, const u8 *p) {
@@ -1262,7 +1348,8 @@ static void win_glTexSubImage2D(u32 target, u32 n, u32 x, u32 y, u32 w, u32 h, u
     if (l.format != VK_FORMAT_R8G8B8A8_UNORM || u64(x) + w > l.width || u64(y) + h > l.height) { cx().error = GL_INVALID_VALUE; return; }
     if (l.data.empty()) l.data.assign(level_bytes(l), 0);
     store(l, Base(t.base), x, y, w, h, format, type, p);
-    l.changed = t.changed = true;
+    l.changed = l.given = t.changed = true;
+    if (!n) t.scale_x = t.scale_y = 1;
 }
 static void win_glCompressedTexImage2DARB(u32 target, u32 n, u32 inside, u32 w, u32 h, u32, u32 size, const void *p) {
     TURN;
@@ -1270,6 +1357,8 @@ static void win_glCompressedTexImage2DARB(u32 target, u32 n, u32 inside, u32 w, 
     VkFormat f = inside == 0x83f0 ? VK_FORMAT_BC1_RGB_UNORM_BLOCK : inside == 0x83f1 ? VK_FORMAT_BC1_RGBA_UNORM_BLOCK : inside == 0x83f2 ? VK_FORMAT_BC2_UNORM_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK;
     Texture &t = *bound_texture(target);
     define(t, face_of(target), n, w, h, f, false);
+    t.level[face_of(target)][n].given = true;
+    if (!n) t.scale_x = t.scale_y = 1;
     auto &d = t.level[face_of(target)][n].data;
     if (p) std::memcpy(d.data(), p, std::min<size_t>(size, d.size()));
 }
@@ -1280,16 +1369,19 @@ static u32 win_gluBuild2DMipmaps(u32 t, i32 inside, i32 w, i32 h, u32 format, u3
     bound_texture(t)->make_levels = true;
     return 0;
 }
-static void copy_screen(u32 target, u32 n, i32 tx, i32 ty, i32 x, i32 y, i32 w, i32 h) {
-    Context &c = cx();
+static void copy_target(Target &s, u32 target, u32 n, i32 tx, i32 ty, i32 x, i32 y, i32 w, i32 h) {
     Texture &t = *bound_texture(target);
-    if (!c.window || !prepare(t) || n >= t.image.levels) return;
-    Target &s = *target_of(c.window);
+    Texture::Level &l = t.level[face_of(target)][n];
+    // The copy keeps all the pixels that the screen has, or what is drawn with it would lose its sharpness
+    const bool whole = !n && !t.cube && !l.given;
+    if (const float sx = whole ? s.scale_x : 1, sy = whole ? s.scale_y : 1; t.scale_x != sx || t.scale_y != sy) { t.scale_x = sx; t.scale_y = sy; t.changed = true; }
+    if (!prepare(t) || n >= t.image.levels) return;
     // Only what is on the screen
     if (x < 0) { tx -= x; w += x; x = 0; }
     if (y < 0) { ty -= y; h += y; y = 0; }
-    w = std::min({w, i32(s.game_width) - x, i32(t.image.width >> n) - tx}); h = std::min({h, i32(s.game_height) - y, i32(t.image.height >> n) - ty});
+    w = std::min({w, i32(s.game_width) - x, i32(l.width) - tx}); h = std::min({h, i32(s.game_height) - y, i32(l.height) - ty});
     if (w <= 0 || h <= 0) return;
+    blend_samples(s);
     VkCommandBuffer b = commands();
     barrier(b, s.color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     barrier(b, t.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, n, 1);
@@ -1297,12 +1389,19 @@ static void copy_screen(u32 target, u32 n, i32 tx, i32 ty, i32 x, i32 y, i32 w, 
     r.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, n, face_of(target), 1};
     auto real_x = [&](i32 v) { return std::min(i32(float(v) * s.scale_x + 0.5f), i32(s.width)); };
     auto real_y = [&](i32 v) { return std::max(i32(s.height) - i32(float(v) * s.scale_y + 0.5f), 0); };
+    auto to_x = [&](i32 v) { return std::min(i32(float(v) * t.scale_x + 0.5f), i32(t.image.width >> n)); };
+    auto to_y = [&](i32 v) { return std::min(i32(float(v) * t.scale_y + 0.5f), i32(t.image.height >> n)); };
     r.srcOffsets[0] = {real_x(x), real_y(y), 0}; r.srcOffsets[1] = {real_x(x + w), real_y(y + h), 1};
-    r.dstOffsets[0] = {tx, ty, 0}; r.dstOffsets[1] = {tx + w, ty + h, 1};
-    vkCmdBlitImage(b, s.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r, s.width == s.game_width ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    r.dstOffsets[0] = {to_x(tx), to_y(ty), 0}; r.dstOffsets[1] = {to_x(tx + w), to_y(ty + h), 1};
+    const bool same = r.srcOffsets[1].x - r.srcOffsets[0].x == r.dstOffsets[1].x - r.dstOffsets[0].x && r.srcOffsets[0].y - r.srcOffsets[1].y == r.dstOffsets[1].y - r.dstOffsets[0].y;
+    vkCmdBlitImage(b, s.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
     barrier(b, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, n, 1);
     barrier(b, s.color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    t.level[face_of(target)][n].data.clear();
+    l.data.clear();
+}
+static void copy_screen(u32 target, u32 n, i32 tx, i32 ty, i32 x, i32 y, i32 w, i32 h) {
+    if (target != GL_TEXTURE_2D && !face_of(target) && target != 0x8515) return;
+    if (Target *s = target_now(cx())) copy_target(*s, target, n, tx, ty, x, y, w, h);
 }
 static void win_glCopyTexImage2D(u32 target, u32 n, u32 inside, i32 x, i32 y, u32 w, u32 h, u32) {
     TURN;
@@ -1328,9 +1427,10 @@ static void win_glPixelStorei(u32 what, u32 v) {
 static void win_glClear(u32 what) {
     TURN;
     Context &x = cx();
-    if (!x.window) return;
     relieve();
-    Target &t = *target_of(x.window);
+    Target *on = target_now(x);
+    if (!on) return;
+    Target &t = *on;
     const State &s = x.s;
     VkClearAttachment a[2]; u32 n = 0;
     const bool *m = s.color.mask;
@@ -1356,9 +1456,11 @@ static void win_glReadPixels(i32 x, i32 y, i32 w, i32 h, u32 format, u32 type, u
     TURN;
     Context &c = cx();
     const u32 parts = format == GL_RGB || format == GL_BGR ? 3 : format == GL_RGBA || format == GL_BGRA ? 4 : 0;
-    if (!c.window || w <= 0 || h <= 0) return;
+    Target *from_here = target_now(c);
+    if (!from_here || w <= 0 || h <= 0) return;
     if (!parts || type != GL_UNSIGNED_BYTE) { note("glReadPixels of %x %x is not made", format, type); return; }
-    Target &t = *target_of(c.window);
+    Target &t = *from_here;
+    blend_samples(t);
     const u32 row = (u32(w) * parts + pack_align - 1) / pack_align * pack_align;
     const u32 width = t.game_width, height = t.game_height;
     Slice s = stream(width * height * 4, 16);
@@ -1521,6 +1623,8 @@ template <class R, class... A> static void ignore(Guest &g, R (*)(A...)) { invok
 
 static const Import made[] = {
     IMPORT(wglCreateContext), IMPORT(wglDeleteContext), IMPORT(wglMakeCurrent), IMPORT(wglShareLists), IMPORT(wglGetCurrentContext), IMPORT(wglGetCurrentDC),
+    IMPORT(wglChoosePixelFormatARB), IMPORT(wglGetPixelFormatAttribivARB), IMPORT(wglCreatePbufferARB), IMPORT(wglGetPbufferDCARB), IMPORT(wglReleasePbufferDCARB), IMPORT(wglDestroyPbufferARB),
+    IMPORT(wglQueryPbufferARB), IMPORT(wglMakeContextCurrentARB), IMPORT(wglBindTexImageARB), IMPORT(wglReleaseTexImageARB),
     IMPORT(wglSwapIntervalEXT), IMPORT(wglGetSwapIntervalEXT), IMPORT(wglGetExtensionsStringARB), IMPORT(gluErrorString), IMPORT(gluPerspective), IMPORT(gluBuild2DMipmaps),
     IMPORT(glGetString), IMPORT(glEnable), IMPORT(glDisable), IMPORT(glIsEnabled), IMPORT(glPushAttrib), IMPORT(glPopAttrib), IMPORT(glAlphaFunc), IMPORT(glBlendFunc), IMPORT(glColorMask),
     IMPORT(glClearColor), IMPORT(glClearStencil), IMPORT(glClearDepth), IMPORT(glDepthFunc), IMPORT(glDepthMask), IMPORT(glCullFace), IMPORT(glFrontFace), IMPORT(glPolygonMode), IMPORT(glLineWidth),

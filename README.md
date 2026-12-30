@@ -9,6 +9,7 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 
 - Full screen at the resolution of the monitor, wide screens included, with the scene wider instead of stretched. The resolution can be chosen in the game options.
 - A Vulkan renderer written for this project, in place of the old OpenGL drivers.
+- The advanced graphics options of the game: antialiasing 2x and 4x, frame buffer effects, soft shadows.
 - A smaller interface during play, with a size of your choice, and sharp text at high resolutions.
 - Native Linux and 64-bit Windows programs that share the same converted code.
 - Our own mixer in place of the Miles library, and FFmpeg in place of the Bink one.
@@ -22,6 +23,7 @@ The game is playable. Tested with the GOG 1.03 executable:
 - **Windows**: tested with Wine and with Proton (GE-Proton 10-25), not yet on a real Windows, where only the build of the program was checked (`.github/workflows/build.yml`); `tools/convert.py` was run on Linux only.
 - **Missing**: gamepads, the echo of rooms.
 - **Steam and GOG**: the program plays with the files of either. It never reads the original `swkotor.exe`, so the encrypted one of Steam is no obstacle and is left as it is. Only *making* `kotor.img` needs the GOG 1.03 executable, because `tools/convert.py` cannot read the encrypted one.
+- **Antialiasing**: seen at 4x. 2x follows the same path, but the software Vulkan used for the tests does not have it.
 
 ## Running
 

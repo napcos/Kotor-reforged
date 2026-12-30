@@ -100,6 +100,7 @@ static void do_size_from_settings(Guest &g) {
     // For the game all sizes to choose from are the same one, with another frequency: 60 and the place in the list
     *at<u32>(g.ecx + 0x4c0) = 1;        // AllowHighMonitorFrequency
     *at<u32>(0x78d1dc) = 60 + picture_size();
+    *at<u32>(0x7bb860) = 1;             // AllowSoftShadows, for a card with the ATI extensions
     // Dialogues are shown between two black bars, with the answers in the lower one. The picture is 3/7 of the width high,
     // which on a wide screen leaves no room for them: the bars are at least as high as at 640x480
     const float high = std::min(3.0f / 7.0f, float(display().game_height - 2 * 104) / float(display().game_width));

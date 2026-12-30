@@ -15,7 +15,7 @@ struct Rect { i32 left, top, right, bottom; };
 struct Point { i32 x, y; };
 
 namespace {
-struct Window { SDL_Window *sdl = nullptr; u32 thread = 0, procedure = 0, style = 0, ex_style = 0, user = 0; Rect place{}; std::string title; bool shown = false, active = false; };
+struct Window { SDL_Window *sdl = nullptr; u32 thread = 0, procedure = 0, style = 0, ex_style = 0, user = 0; Rect place{}; std::string title; bool shown = false, active = false; i32 format = 1; };
 std::map<std::string, u32> classes;
 std::map<u32, Window> windows;
 u32 next_window = 0x10010, main_window;
@@ -380,7 +380,17 @@ static u32 win_ReleaseDC(u32, u32) { return 1; }
 static u32 win_GetStockObject(i32 n) { return 0x30000 + u32(n); }
 static u32 win_PatBlt(u32, i32, i32, i32, i32, u32) { return 1; }
 static u32 win_ChoosePixelFormat(u32, const u8 *) { return 1; }
-static u32 win_SetPixelFormat(u32, i32, const u8 *) { return 1; }
+static u32 win_SetPixelFormat(u32 dc, i32 format, const u8 *) {
+    std::lock_guard<std::recursive_mutex> l(lock);
+    auto w = windows.find(dc - 1);
+    if (w != windows.end()) w->second.format = std::clamp(format, 1, 4);
+    return 1;
+}
+u32 window_samples(SDL_Window *s) {
+    std::lock_guard<std::recursive_mutex> l(lock);
+    for (auto &w : windows) if (w.second.sdl == s) return 1u << (w.second.format - 1);
+    return 1;
+}
 static u32 win_DescribePixelFormat(u32, i32, u32 size, u8 *p) {
     static const u8 format[40] = {40, 0, 1, 0, 0x25, 0, 0, 0, 0, 32, 8, 16, 8, 8, 8, 0, 8, 24, 0, 0, 0, 0, 0, 24, 8, 0, 0};
     if (p) std::memcpy(p, format, std::min(size, 40u));

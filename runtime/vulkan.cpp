@@ -97,11 +97,21 @@ void gpu_start(SDL_Window *any) {
     VkFormatProperties p;
     vkGetPhysicalDeviceFormatProperties(gpu.physical, VK_FORMAT_D24_UNORM_S8_UINT, &p);
     if (p.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) gpu.depth = VK_FORMAT_D24_UNORM_S8_UINT;
-
+}
+u32 samples_for(u32 wanted) {
+    if (!gpu.device) return wanted <= 1;
+    const VkSampleCountFlags can = gpu.properties.limits.framebufferColorSampleCounts & gpu.properties.limits.framebufferDepthSampleCounts & gpu.properties.limits.framebufferStencilSampleCounts;
+    for (u32 n = 1; n <= 8; n *= 2) if (n >= wanted && can & n) return n;
+    return 0;
+}
+VkRenderPass pass_of(u32 samples) {
+    static VkRenderPass made[9];
+    VkRenderPass &pass = made[samples];
+    if (pass) return pass;
     VkAttachmentDescription a[2] = {};
-    a[0] = {0, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
+    a[0] = {0, VK_FORMAT_R8G8B8A8_UNORM, VkSampleCountFlagBits(samples), VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
             VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-    a[1] = {0, gpu.depth, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE,
+    a[1] = {0, gpu.depth, VkSampleCountFlagBits(samples), VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE,
             VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
     VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}, depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
     VkSubpassDescription sub{};
@@ -110,7 +120,8 @@ void gpu_start(SDL_Window *any) {
     const VkAccessFlags writes = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     VkSubpassDependency dep{VK_SUBPASS_EXTERNAL, 0, stages, stages, writes, writes | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT, 0};
     VkRenderPassCreateInfo r{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, nullptr, 0, 2, a, 1, &sub, 1, &dep};
-    check(vkCreateRenderPass(gpu.device, &r, nullptr, &gpu.pass), "vkCreateRenderPass");
+    check(vkCreateRenderPass(gpu.device, &r, nullptr, &pass), "vkCreateRenderPass");
+    return pass;
 }
 
 // ---- Memory. Images share blocks; each block keeps a list of its free parts.
@@ -153,12 +164,12 @@ static void give_back(int block, VkDeviceSize offset, VkDeviceSize size) {
     if (next != f.begin()) { auto before = std::prev(next); if (before->first + before->second == offset) { before->second += size; return; } }
     f[offset] = size;
 }
-Image image_create(u32 w, u32 h, u32 levels, bool cube, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, bool opaque) {
+Image image_create(u32 w, u32 h, u32 levels, bool cube, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, bool opaque, u32 samples) {
     Image i;
     i.format = format; i.width = w; i.height = h; i.levels = levels; i.layers = cube ? 6 : 1;
     VkImageCreateInfo c{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     c.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0; c.imageType = VK_IMAGE_TYPE_2D; c.format = format; c.extent = {w, h, 1};
-    c.mipLevels = levels; c.arrayLayers = i.layers; c.samples = VK_SAMPLE_COUNT_1_BIT; c.usage = usage;
+    c.mipLevels = levels; c.arrayLayers = i.layers; c.samples = VkSampleCountFlagBits(samples); c.usage = usage;
     check(vkCreateImage(gpu.device, &c, nullptr, &i.image), "vkCreateImage");
     place(i);
     VkImageViewCreateInfo v{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -279,9 +290,10 @@ VkCommandBuffer commands() {
 VkCommandBuffer drawing(Target &t) {
     if (recording && active == &t) return frame().c;
     VkCommandBuffer c = commands();
-    VkRenderPassBeginInfo b{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, nullptr, gpu.pass, t.buffer, {{0, 0}, {t.width, t.height}}, 0, nullptr};
+    VkRenderPassBeginInfo b{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, nullptr, pass_of(t.samples), t.buffer, {{0, 0}, {t.width, t.height}}, 0, nullptr};
     vkCmdBeginRenderPass(c, &b, VK_SUBPASS_CONTENTS_INLINE);
     active = &t;
+    t.blended = t.samples == 1;
     return c;
 }
 static void submit(VkSemaphore wait, VkSemaphore signal) {
@@ -304,22 +316,57 @@ static void drop_chain(Target &t) {
     for (VkSemaphore s : t.done) vkDestroySemaphore(gpu.device, s, nullptr);
     t.chain = nullptr; t.done.clear(); t.images.clear();
 }
-static void drop_pictures(Target &t) {
+void target_free(Target &t) {
     if (!t.width) return;
     if (active == &t) commands();
     VkFramebuffer b = t.buffer;
     later([b] { vkDestroyFramebuffer(gpu.device, b, nullptr); });
-    image_drop(t.color); image_drop(t.depth);
+    image_drop(t.color); image_drop(t.many); image_drop(t.depth);
     t.width = t.height = 0;
 }
 void target_drop(SDL_Window *w) {
     auto i = targets.find(w);
     if (i == targets.end()) return;
-    drop_pictures(i->second);
+    target_free(i->second);
     flush(true);
     drop_chain(i->second);
     vkDestroySurfaceKHR(instance, i->second.surface, nullptr);
     targets.erase(i);
+}
+void target_make(Target &t, u32 x, u32 y, u32 samples) {
+    target_free(t);
+    t.width = x; t.height = y; t.samples = samples; t.blended = true;
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    t.color = image_create(x, y, 1, false, VK_FORMAT_R8G8B8A8_UNORM, usage, VK_IMAGE_ASPECT_COLOR_BIT);
+    if (samples > 1) t.many = image_create(x, y, 1, false, VK_FORMAT_R8G8B8A8_UNORM, usage, VK_IMAGE_ASPECT_COLOR_BIT, false, samples);
+    t.depth = image_create(x, y, 1, false, gpu.depth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, false, samples);
+    VkImageView views[] = {samples > 1 ? t.many.view : t.color.view, t.depth.view};
+    VkFramebufferCreateInfo n{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, nullptr, 0, pass_of(samples), 2, views, x, y, 1};
+    check(vkCreateFramebuffer(gpu.device, &n, nullptr, &t.buffer), "vkCreateFramebuffer");
+    VkCommandBuffer c = commands();
+    VkClearColorValue black = {{0, 0, 0, 0}};
+    VkClearDepthStencilValue far = {1, 0};
+    VkImageSubresourceRange a{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, b{VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+    for (const Image *i : {&t.color, &t.many}) if (i->image) {
+        barrier(c, *i, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        vkCmdClearColorImage(c, i->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &a);
+        barrier(c, *i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    }
+    barrier(c, t.depth, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdClearDepthStencilImage(c, t.depth.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1, &b);
+    barrier(c, t.depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+}
+void blend_samples(Target &t) {
+    if (t.blended) return;
+    VkCommandBuffer c = commands();
+    barrier(c, t.many, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    barrier(c, t.color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageResolve r{};
+    r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; r.extent = {t.width, t.height, 1};
+    vkCmdResolveImage(c, t.many.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.color.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+    barrier(c, t.many, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    barrier(c, t.color, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    t.blended = true;
 }
 Target *target_of(SDL_Window *w) {
     auto i = targets.find(w);
@@ -339,28 +386,13 @@ Target *target_of(SDL_Window *w) {
         x = std::min(u32(s.width), gpu.properties.limits.maxImageDimension2D); y = std::min(u32(s.height), gpu.properties.limits.maxImageDimension2D);
     }
     t.game_width = u32(f.game_width); t.game_height = u32(f.game_height); t.scale_x = float(x) / f.game_width; t.scale_y = float(y) / f.game_height;
-    if (x == t.width && y == t.height) return &t;
-    drop_pictures(t);
-    note("drawing at %ux%u for %dx%d", x, y, f.game_width, f.game_height);
-    t.width = x; t.height = y; t.old = true;
-    t.color = image_create(x, y, 1, false, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
-    t.depth = image_create(x, y, 1, false, gpu.depth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
-    VkImageView views[] = {t.color.view, t.depth.view};
-    VkFramebufferCreateInfo n{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, nullptr, 0, gpu.pass, 2, views, x, y, 1};
-    check(vkCreateFramebuffer(gpu.device, &n, nullptr, &t.buffer), "vkCreateFramebuffer");
-    VkCommandBuffer c = commands();
-    barrier(c, t.color, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    barrier(c, t.depth, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    VkClearColorValue black = {{0, 0, 0, 0}};
-    VkClearDepthStencilValue far = {1, 0};
-    VkImageSubresourceRange a{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, b{VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
-    vkCmdClearColorImage(c, t.color.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &a);
-    vkCmdClearDepthStencilImage(c, t.depth.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1, &b);
-    barrier(c, t.color, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    barrier(c, t.depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    const u32 samples = std::max(samples_for(window_samples(w)), 1u);
+    if (x == t.width && y == t.height && samples == t.samples) return &t;
+    note("drawing at %ux%u for %dx%d, samples %u", x, y, f.game_width, f.game_height, samples);
+    target_make(t, x, y, samples);
+    t.old = true;
     return &t;
 }
-
 static bool make_chain(Target &t, int interval) {
     VkSurfaceCapabilitiesKHR s;
     VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu.physical, t.surface, &s);
@@ -410,6 +442,7 @@ void present(Target &t, int interval) {
         if (r == VK_SUBOPTIMAL_KHR) { t.old = true; break; }
         if (r != VK_ERROR_OUT_OF_DATE_KHR || attempt == 2 || !make_chain(t, interval)) { note("no picture for the window: %d", r); t.old = true; flush(false); return; }
     }
+    blend_samples(t);
     VkCommandBuffer c = commands();
     barrier(c, t.color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     barrier(c, t.images[i], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1);
