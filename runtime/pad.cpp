@@ -2,6 +2,7 @@
 // Here the sticks do, and buttons become the commands of the game itself, whatever keys the player chose for them.
 // In menus and dialogues, buttons are arrows, Enter and Escape, and the right stick moves the pointer.
 #include "guest.hpp"
+#include "launcher.hpp"
 #include "pad.hpp"
 #include "settings.hpp"
 #include "window.hpp"
@@ -51,10 +52,13 @@ const int pad_action_count = int(std::size(pad_actions));
 const char *const pad_button_names[PAD_BUTTONS] = {"A", "B", "X", "Y", "Back", "Start", "L3", "R3", "LB", "RB", "Up", "Down", "Left", "Right", "LT", "RT"};
 
 const char *pad_label(int b, PadLabels labels) {
+    if (b >= PAD_UP && b <= PAD_RIGHT) { static const char *const ways[2][4] = {{"Up", "Down", "Left", "Right"}, {"Su", "Giù", "Sinistra", "Destra"}}; return ways[italian()][b - PAD_UP]; }
+    if (labels == PAD_PLAYSTATION && b <= PAD_Y) { static const char *const shapes[2][4] = {{"Cross", "Circle", "Square", "Triangle"}, {"Croce", "Cerchio", "Quadrato", "Triangolo"}}; return shapes[italian()][b]; }
+    if (labels == PAD_STEAM && (b == PAD_BACK || b == PAD_START || b == PAD_R3)) return b == PAD_BACK ? say("Indietro", "Back") : b == PAD_START ? say("Avanti", "Forward") : say("Pad destro", "Right pad");
     static const char *const names[][PAD_BUTTONS] = {
-        {"A", "B", "X", "Y", "View", "Menu", "LS", "RS", "LB", "RB", "Su", "Giù", "Sinistra", "Destra", "LT", "RT"},
-        {"Croce", "Cerchio", "Quadrato", "Triangolo", "Create", "Options", "L3", "R3", "L1", "R1", "Su", "Giù", "Sinistra", "Destra", "L2", "R2"},
-        {"A", "B", "X", "Y", "Indietro", "Avanti", "Stick", "Pad destro", "LB", "RB", "Su", "Giù", "Sinistra", "Destra", "LT", "RT"},
+        {"A", "B", "X", "Y", "View", "Menu", "LS", "RS", "LB", "RB", "", "", "", "", "LT", "RT"},
+        {"", "", "", "", "Create", "Options", "L3", "R3", "L1", "R1", "", "", "", "", "L2", "R2"},
+        {"A", "B", "X", "Y", "", "", "Stick", "", "LB", "RB", "", "", "", "", "LT", "RT"},
     };
     return names[labels == PAD_AUTO ? 0 : labels - 1][b];
 }

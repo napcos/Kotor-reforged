@@ -14,7 +14,7 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 - The advanced graphics options of the game: antialiasing 2x and 4x, frame buffer effects, soft shadows.
 - A smaller interface during play, with a size of your choice, and sharp text at high resolutions.
 - A new logo in the main menu and, if you add one, a sharp wide picture at the start.
-- A launcher that finds the game or asks for its folder, with the settings of the picture, the sound and the controller. The first time, it converts your `swkotor.exe` by itself.
+- A launcher, in English and Italian, that finds the game or asks for its folder, with the settings of the picture, the sound and the controller. The first time, it converts your `swkotor.exe` by itself.
 - Controllers: PlayStation, Xbox and all the others that SDL knows. Sticks drive the analog movement and camera that the PC game kept from the Xbox, menus and dialogues work without a mouse, and every button can be changed.
 - The echo of rooms: the original has one of 23 echoes for each room, but only for EAX sound cards. Here it is computed by the program, on any computer.
 - Native Linux and 64-bit Windows programs that share the same converted code.
@@ -173,7 +173,7 @@ cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
 | `KOTOR_TRACE=Window\|Message` | also the calls whose names contain these words |
 | `KOTOR_PAD=file` | pretends a controller, which does what is added to the file: lines such as `A 1`, `A 0`, `LX -0.5` |
 | `KOTOR_QUIET=1` | no launcher and no questions |
-| `KOTOR_LANGUAGE=it` | the launcher in Italian, or `en`, whatever the language of the system |
+| `KOTOR_LANGUAGE=it` | the launcher in Italian, or `en`, whatever the language of the system. It can also be chosen in the launcher |
 | `KOTOR_TEST=1` | checks exceptions at the start |
 | `KOTOR_WINDOW=1280x720` | runs in a window of this size |
 | `KOTOR_GPU=1` | uses graphics card number 1 |

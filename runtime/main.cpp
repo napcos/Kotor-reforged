@@ -66,10 +66,10 @@ int main(int argc, char **argv) {
         SDL_setenv("GALLIUM_DRIVER", "zink", 0);
     }
     const std::string folder = argc > 1 ? argv[1] : find_game();
-    if (!is_game(folder)) stop("no game in \"%s\": give its folder, the one with chitin.key", folder.c_str());
+    if (!is_game(folder)) stop(say("in \"%s\" non c'è il gioco: serve la cartella con il file chitin.key", "no game in \"%s\": give its folder, the one with chitin.key"), folder.c_str());
     note("game in %s", folder.c_str());
     const std::string image = find_image();
-    if (image.empty()) stop("no kotor.img: start the program without a folder, or make it with tools/convert.py");
+    if (image.empty()) stop("%s", say("manca kotor.img: avvia il programma senza indicare la cartella e premi Gioca", "no kotor.img: start the program without a folder and press Play"));
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");      // Ctrl+C ends the program
     memory_start();
     u32 entry;

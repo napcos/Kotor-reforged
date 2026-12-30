@@ -22,16 +22,33 @@ static std::string program, user;
 const std::string &program_place() { return program; }
 const std::string &user_place() { return user; }
 
+static Language language = SYSTEM; static std::string last_game;
 bool italian() {
-    static const bool is = [] {
+    static const bool system = [] {
         if (const char *l = getenv("KOTOR_LANGUAGE")) return !std::strncmp(l, "it", 2);
         SDL_Locale *l = SDL_GetPreferredLocales();
         const bool it = l && l->language && !std::strncmp(l->language, "it", 2);
         SDL_free(l);
         return it;
     }();
-    return is;
+    return language == SYSTEM ? system : language == ITALIAN;
 }
+Language language_now() { return language; }
+
+// kotor-reforged.txt: the folder of the game, and in the second line the language of the launcher if the player chose one
+static void memory_read() {
+    std::string lines[2];
+    if (FILE *f = fopen((user + "kotor-reforged.txt").c_str(), "r")) {
+        char line[4096];
+        for (std::string &l : lines) if (fgets(line, sizeof line, f)) { line[strcspn(line, "\r\n")] = 0; l = line; }
+        fclose(f);
+    }
+    last_game = lines[0]; language = lines[1] == "it" ? ITALIAN : lines[1] == "en" ? ENGLISH : SYSTEM;
+}
+static void memory_write() {
+    if (FILE *f = fopen((user + "kotor-reforged.txt").c_str(), "w")) { fprintf(f, "%s\n%s", last_game.c_str(), language == ITALIAN ? "it\n" : language == ENGLISH ? "en\n" : ""); fclose(f); }
+}
+void language_choose(Language l) { language = l; memory_write(); }
 
 static bool writable(const std::string &folder) {
     const std::string name = folder + "kotor-reforged.try";
@@ -46,6 +63,7 @@ void places_start() {
     user = program;
     if (getenv("APPIMAGE") || !writable(program))
         if (char *p = SDL_GetPrefPath(nullptr, "kotor-reforged")) { user = p; SDL_free(p); }
+    memory_read();
 }
 std::vector<std::string> reforged_places() {
     std::vector<std::string> all;
@@ -70,9 +88,7 @@ static std::string registry(HKEY root, const char *key, const char *name) {
 }
 #endif
 std::string find_game() {
-    char line[1024] = {};
-    if (FILE *f = fopen((user + "kotor-reforged.txt").c_str(), "r")) { if (fgets(line, sizeof line, f)) line[strcspn(line, "\r\n")] = 0; fclose(f); }
-    std::vector<std::string> places = {line, ".", program};
+    std::vector<std::string> places = {last_game, ".", program};
     if (const char *image = getenv("APPIMAGE")) places.push_back(fs::path(image).parent_path().string());
 #ifdef _WIN32
     places.push_back(registry(HKEY_LOCAL_MACHINE, "SOFTWARE\\GOG.com\\Games\\1207666283", "path"));
@@ -87,9 +103,7 @@ std::string find_game() {
     for (const std::string &p : places) if (is_game(p)) return fs::absolute(p, e).lexically_normal().string();
     return "";
 }
-void remember_game(const std::string &folder) {
-    if (FILE *f = fopen((user + "kotor-reforged.txt").c_str(), "w")) { fprintf(f, "%s\n", folder.c_str()); fclose(f); }
-}
+void remember_game(const std::string &folder) { last_game = folder; memory_write(); }
 
 #ifdef _WIN32
 std::string quoted(const std::string &word) {   // a path ends with a backslash, which must not take the quote with it

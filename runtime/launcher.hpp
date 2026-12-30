@@ -2,7 +2,10 @@
 #pragma once
 #include <string>
 #include <vector>
-bool italian();                                 // the language of the system
+enum Language { SYSTEM, ITALIAN, ENGLISH };
+Language language_now();
+void language_choose(Language l);               // and remembers it
+bool italian();                                 // chosen, or the one of the system
 inline const char *say(const char *it, const char *en) { return italian() ? it : en; }
 
 // Next to the program, or in the folder of the user when that place cannot be written, as in an AppImage

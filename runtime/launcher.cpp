@@ -268,12 +268,12 @@ void choose_folder() {
 void play() {
     if (working) return;
     message.clear(); bad = true;
-    if (!is_game(folder)) { message = say("Scegli prima la cartella del gioco.", "Choose the folder of the game first."); page = GAME; focus = 0; return; }
-    if (!settings_save()) { message = say("Non riesco a scrivere le impostazioni nella cartella del gioco.", "The settings cannot be written in the folder of the game."); return; }
+    if (!is_game(folder)) { message = say("Scegli prima la cartella del gioco.", "Choose the game folder first."); page = GAME; focus = 0; return; }
+    if (!settings_save()) { message = say("Non riesco a scrivere le impostazioni nella cartella del gioco.", "The settings cannot be saved in the game folder."); return; }
     if (find_image().empty()) {
         if (converter().empty()) { message = say("Manca kotor.img, e questo pacchetto non ha gli strumenti per crearlo.", "kotor.img is missing, and this package has no tools to make it."); return; }
         const std::string exe = game_program();
-        if (exe.empty()) { message = say("Nella cartella del gioco non c'è swkotor.exe.", "There is no swkotor.exe in the folder of the game."); return; }
+        if (exe.empty()) { message = say("Nella cartella del gioco non c'è swkotor.exe.", "There is no swkotor.exe in the game folder."); return; }
         make_image(exe);
         return;
     }
@@ -284,14 +284,14 @@ void work_done() {
     if (!working || !ready) return;
     working = 0; bad = true;
     if (asked == FOLDER && !found.empty()) {
-        if (!is_game(found)) message = say("In questa cartella non c'è il gioco: manca il file chitin.key.", "The game is not in this folder: there is no file chitin.key.");
+        if (!is_game(found)) message = say("In questa cartella non c'è il gioco: manca il file chitin.key.", "The game is not in this folder: chitin.key is missing.");
         else { folder = found; remember_game(folder); settings_open(); message.clear(); }
     } else if (asked == PROGRAM && !found.empty()) make_image(found);
     else if (asked == IMAGE) {
         wrong_program = result == 3 || result == 4;
         if (!result && !find_image().empty()) { playing = true; return; }
-        message = result == 3 ? say("Lo swkotor.exe di Steam è cifrato e non si può preparare: serve quello di GOG 1.03.", "The swkotor.exe of Steam is encrypted and cannot be prepared: the one of GOG 1.03 is needed.")
-                : result == 4 ? say("Questo swkotor.exe non è quello di GOG 1.03, l'unico che so preparare.", "This swkotor.exe is not the one of GOG 1.03, the only one that can be prepared.")
+        message = result == 3 ? say("Lo swkotor.exe di Steam è cifrato e non si può preparare: serve quello di GOG 1.03.", "The Steam swkotor.exe is encrypted and cannot be converted: the GOG 1.03 one is needed.")
+                : result == 4 ? say("Questo swkotor.exe non è quello di GOG 1.03, l'unico che so preparare.", "This is not the GOG 1.03 swkotor.exe, the only one that can be converted.")
                 : say("La preparazione non è riuscita: vedi converter.log in ", "The preparation failed: see converter.log in ") + (result == 3 || result == 4 ? "" : user_place());
         page = GAME;
     }
@@ -320,27 +320,29 @@ void make_rows() {
     Settings &s = chosen;
     const bool has = is_game(folder);
     if (page == GAME) {
-        rows.push_back({say("Scegli la cartella del gioco", "Choose the folder of the game"), has ? folder : say("È quella con il file chitin.key. Vanno bene sia GOG sia Steam.", "The one with the file chitin.key, from GOG or Steam."), {}, 0, false, nullptr, choose_folder});
-        if (wrong_program) rows.push_back({say("Scegli lo swkotor.exe di GOG", "Choose the swkotor.exe of GOG"), say("Serve una volta sola, per preparare il gioco", "Needed only once, to prepare the game"), {}, 0, false, nullptr, [] {
+        rows.push_back({say("Scegli la cartella del gioco", "Choose the game folder"), has ? folder : say("È quella con il file chitin.key. Vanno bene sia GOG sia Steam.", "The one with the file chitin.key. Both GOG and Steam are fine."), {}, 0, false, nullptr, choose_folder});
+        if (wrong_program) rows.push_back({say("Scegli lo swkotor.exe di GOG", "Choose the GOG swkotor.exe"), say("Serve una volta sola, per preparare il gioco", "Needed only once, to prepare the game"), {}, 0, false, nullptr, [] {
             if (!can_ask()) return;
             asked = PROGRAM;
             begin(1, [] { std::string f = ask_program(); std::lock_guard<std::mutex> g(lock); found = f; });
         }});
-        rows.push_back({find_image().empty() ? say("Il gioco va ancora preparato", "The game is still to be prepared") : say("Il gioco è pronto", "The game is ready"),
-                        find_image().empty() ? say("Al primo avvio il tuo swkotor.exe viene convertito. Ci vogliono uno o due minuti, una volta sola.", "At the first start your swkotor.exe is converted. It takes a minute or two, only once.")
+        rows.push_back(choice(italian() ? "Lingua / Language" : "Language / Lingua", say("Solo per il launcher. Il gioco resta nella lingua della tua copia.", "For the launcher only. The game keeps the language of your copy."),
+                              {say("Del sistema", "System default"), "Italiano", "English"}, language_now(), [](int i) { language_choose(Language(i)); message.clear(); }));
+        rows.push_back({find_image().empty() ? say("Il gioco va ancora preparato", "The game has not been prepared yet") : say("Il gioco è pronto", "The game is ready"),
+                        find_image().empty() ? say("Al primo avvio il tuo swkotor.exe viene convertito. Ci vogliono uno o due minuti, una volta sola.", "Your swkotor.exe is converted on first launch. It takes a minute or two, only once.")
                                              : say("Premi Gioca per cominciare.", "Press Play to begin."), {}, 0, false, nullptr, nullptr});
-    } else if (!has) rows.push_back({say("Scegli prima la cartella del gioco", "Choose the folder of the game first"), say("Le impostazioni sono salvate lì.", "The settings are saved there."), {}, 0, false, nullptr, [] { page = GAME; focus = 0; }});
+    } else if (!has) rows.push_back({say("Scegli prima la cartella del gioco", "Choose the game folder first"), say("Le impostazioni sono salvate lì.", "The settings are saved there."), {}, 0, false, nullptr, [] { page = GAME; focus = 0; }});
     else if (page == VIDEO) {
         SDL_DisplayMode m{};
         SDL_GetDesktopDisplayMode(0, &m);
         std::vector<std::string> o;
-        for (const PictureSize &z : sizes) o.push_back(z.width ? std::to_string(z.width) + " x " + std::to_string(z.height) : say("Dello schermo (", "Of the screen (") + std::to_string(m.w) + " x " + std::to_string(m.h) + ")");
-        rows.push_back(choice(say("Risoluzione", "Resolution"), say("Oltre quella dello schermo: più pulita, ma più pesante", "Above the one of the screen: cleaner, and heavier"), o, s.size, [&s](int i) { s.size = i; }));
+        for (const PictureSize &z : sizes) o.push_back(z.width ? std::to_string(z.width) + " x " + std::to_string(z.height) : say("Dello schermo (", "Desktop (") + std::to_string(m.w) + " x " + std::to_string(m.h) + ")");
+        rows.push_back(choice(say("Risoluzione", "Resolution"), say("Oltre quella dello schermo: più pulita, ma più pesante", "Higher than the desktop: cleaner, but slower"), o, s.size, [&s](int i) { s.size = i; }));
         rows.push_back(yes_no(say("Schermo intero", "Full screen"), "", s.full));
-        rows.push_back(number(say("Grandezza di scritte e icone", "Size of text and icons"), say("100%: come nel gioco originale a 800x600", "100%: as in the original game at 800x600"), s.interface_size, 25, 100, 5, "%"));
-        rows.push_back(one_of("Antialiasing", say("Toglie le scalette dai bordi", "Smooth edges"), {{0, "No"}, {2, "2x"}, {4, "4x"}, {8, "8x"}}, s.smooth));
-        rows.push_back(one_of(say("Filtro anisotropico", "Anisotropic filter"), say("Pavimenti e pareti nitidi anche in lontananza", "Sharp floors and walls in the distance"), {{1, "No"}, {2, "2x"}, {4, "4x"}, {8, "8x"}, {16, "16x"}}, s.aniso));
-        rows.push_back(yes_no("V-Sync", say("Evita le immagini spezzate", "No torn pictures"), s.vsync));
+        rows.push_back(number(say("Grandezza di scritte e icone", "Text and icon size"), say("100%: come nel gioco originale a 800x600", "100%: same as the original game at 800x600"), s.interface_size, 25, 100, 5, "%"));
+        rows.push_back(one_of("Antialiasing", say("Toglie le scalette dai bordi", "Smooths jagged edges"), {{0, "No"}, {2, "2x"}, {4, "4x"}, {8, "8x"}}, s.smooth));
+        rows.push_back(one_of(say("Filtro anisotropico", "Anisotropic filtering"), say("Pavimenti e pareti nitidi anche in lontananza", "Keeps distant floors and walls sharp"), {{1, "No"}, {2, "2x"}, {4, "4x"}, {8, "8x"}, {16, "16x"}}, s.aniso));
+        rows.push_back(yes_no("V-Sync", say("Evita le immagini spezzate", "Prevents screen tearing"), s.vsync));
         rows.push_back(yes_no(say("Effetti speciali", "Frame buffer effects"), say("Bagliori e distorsioni", "Glow and distortions"), s.effects));
         rows.push_back(yes_no(say("Ombre", "Shadows"), "", s.shadows));
         rows.push_back(yes_no(say("Ombre sfumate", "Soft shadows"), "", s.soft));
@@ -348,29 +350,29 @@ void make_rows() {
         rows.push_back(choice(say("Qualità delle texture", "Texture quality"), "", {say("Bassa", "Low"), say("Media", "Medium"), say("Alta", "High")}, s.textures, [&s](int i) { s.textures = i; }));
         rows.push_back(number(say("Luminosità", "Brightness"), "", s.brightness, 0, 100, 1, "%"));
     } else if (page == SOUND)
-        rows.push_back(yes_no(say("Echi degli ambienti", "Echo of the rooms"), say("Ogni stanza ha il suo eco, come con le schede EAX del 2003", "Each room has its own echo, as with the EAX cards of 2003"), s.echo));
+        rows.push_back(yes_no(say("Echi degli ambienti", "Room echoes"), say("Ogni stanza ha il suo eco, come con le schede EAX del 2003", "Each room has its own echo, as on the EAX sound cards of 2003"), s.echo));
     else if (page == CONTROLLER) {
         PadSettings &p = s.pad;
         const PadLabels labels = p.labels == PAD_AUTO ? pad_type() : PadLabels(p.labels);
-        rows.push_back(flag(say("Usa il controller", "Use the controller"), "", p.enabled));
-        rows.push_back(choice(say("Tipo di controller", "Kind of controller"), say("Solo per i nomi dei tasti qui sotto", "Only for the names of the buttons below"), {say("Automatico", "Automatic"), "Xbox", "PlayStation", "Steam"}, p.labels, [&p](int i) { p.labels = i; }));
-        rows.push_back(number(say("Velocità della visuale", "Speed of the camera"), "", p.sensitivity, 20, 200, 10, "%"));
-        rows.push_back(number(say("Zona morta delle levette", "Dead zone of the sticks"), say("Più alta se il personaggio si muove da solo", "Higher if the character moves by itself"), p.dead_zone, 0, 60, 1, "%"));
-        rows.push_back(flag(say("Inverti la visuale in orizzontale", "Invert the camera sideways"), "", p.invert_x));
-        rows.push_back(flag(say("Inverti la visuale in verticale", "Invert the camera up and down"), say("Quando si guarda intorno in prima persona", "In first person view"), p.invert_y));
-        rows.push_back(flag(say("Scambia le levette", "Swap the sticks"), "", p.swap_sticks));
+        rows.push_back(flag(say("Usa il controller", "Use controller"), "", p.enabled));
+        rows.push_back(choice(say("Tipo di controller", "Controller type"), say("Solo per i nomi dei tasti qui sotto", "Only changes the button names below"), {say("Automatico", "Automatic"), "Xbox", "PlayStation", "Steam"}, p.labels, [&p](int i) { p.labels = i; }));
+        rows.push_back(number(say("Velocità della visuale", "Camera speed"), "", p.sensitivity, 20, 200, 10, "%"));
+        rows.push_back(number(say("Zona morta delle levette", "Stick dead zone"), say("Più alta se il personaggio si muove da solo", "Raise it if the character moves by itself"), p.dead_zone, 0, 60, 1, "%"));
+        rows.push_back(flag(say("Inverti la visuale in orizzontale", "Invert camera horizontally"), "", p.invert_x));
+        rows.push_back(flag(say("Inverti la visuale in verticale", "Invert camera vertically"), say("Quando si guarda intorno in prima persona", "In first-person view"), p.invert_y));
+        rows.push_back(flag(say("Scambia le levette", "Swap sticks"), "", p.swap_sticks));
         std::vector<std::string> o;
         for (int i = 0; i < pad_action_count; i++) o.push_back(italian() ? pad_actions[i].italian : pad_actions[i].english);
         const std::string shoulder = pad_label(PAD_LB, labels);
         for (int set = 0; set < 2; set++) {
-            rows.push_back({set ? say("Tenendo premuto ", "While holding ") + shoulder : say("Tasti durante il gioco", "Buttons in the game"),
-                            set ? say("Con la levetta destra si muove anche il puntatore: ", "The right stick also moves the pointer: ") + std::string(pad_label(PAD_RT, labels)) + say(" e ", " and ") + pad_label(PAD_LT, labels) + say(" sono i tasti del mouse", " are the buttons of the mouse") : "", {}, 0, false, nullptr, nullptr});
+            rows.push_back({set ? say("Tenendo premuto ", "While holding ") + shoulder : say("Tasti durante il gioco", "In-game buttons"),
+                            set ? say("Con la levetta destra si muove anche il puntatore: ", "The right stick also moves the pointer: ") + std::string(pad_label(PAD_RT, labels)) + say(" e ", " and ") + pad_label(PAD_LT, labels) + say(" sono i tasti del mouse", " are the mouse buttons") : "", {}, 0, false, nullptr, nullptr});
             for (int b = 0; b < PAD_BUTTONS; b++) {
                 if (b == PAD_LB || (set && (b == PAD_LT || b == PAD_RT))) continue;
                 rows.push_back(choice(((set ? shoulder + " + " : "") + pad_label(b, labels)).c_str(), "", o, p.actions[set][b], [&p, set, b](int i) { p.actions[set][b] = i; }));
             }
         }
-        rows.push_back({say("Rimetti i tasti consigliati", "Back to the suggested buttons"), "", {}, 0, false, nullptr, [&p] { const PadSettings fresh; std::copy(&fresh.actions[0][0], &fresh.actions[0][0] + 2 * PAD_BUTTONS, &p.actions[0][0]); }});
+        rows.push_back({say("Rimetti i tasti consigliati", "Restore default buttons"), "", {}, 0, false, nullptr, [&p] { const PadSettings fresh; std::copy(&fresh.actions[0][0], &fresh.actions[0][0] + 2 * PAD_BUTTONS, &p.actions[0][0]); }});
     }
     focus = std::min(focus, int(rows.size()) - 1);
 }
@@ -553,7 +555,7 @@ void draw(float mx, float my) {
         shape(b, 14, {20, 32, 54, 255}, {12, 20, 36, 255});
         int n; { std::lock_guard<std::mutex> g(lock); n = percent; }
         text(say("Preparo il gioco", "Preparing the game"), w / 2, b.y + 44, 30, GOLD, true, MIDDLE);
-        text(say("Converto il tuo swkotor.exe. Succede solo la prima volta.", "Your swkotor.exe is being converted, only this first time."), w / 2, b.y + 84, 19, PALE, false, MIDDLE);
+        text(say("Converto il tuo swkotor.exe. Succede solo la prima volta.", "Converting your swkotor.exe. This only happens the first time."), w / 2, b.y + 84, 19, PALE, false, MIDDLE);
         const Box bar{b.x + 40, b.y + 118, b.w - 80, 12};
         shape(bar, 6, {50, 64, 90, 255}); if (n) shape({bar.x, bar.y, bar.w * float(n) / 100, bar.h}, 6, GOLD);
         text(std::to_string(n) + "%", w / 2, b.y + 152, 18, DIM, false, MIDDLE);
