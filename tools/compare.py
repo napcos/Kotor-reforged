@@ -3,7 +3,7 @@
 emulator, with the same random registers and memory, and compare what they leave behind.
 
 Usage: compare.py swkotor.exe FOLDER [--count 2000] [--seed 1] [--jobs 4]
-FOLDER has kotor.elf, linked by link_test.py. Needs unicorn and pefile.
+FOLDER has kotor.elf, linked by link_test.py after convert.py. Needs unicorn and pefile.
 A function stops where it returns, faults, or reaches a system call; all three must match.
 """
 import argparse, collections, json, multiprocessing, pathlib, random, struct, subprocess, sys

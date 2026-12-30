@@ -47,6 +47,13 @@ void places_start() {
     if (getenv("APPIMAGE") || !writable(program))
         if (char *p = SDL_GetPrefPath(nullptr, "kotor-reforged")) { user = p; SDL_free(p); }
 }
+std::vector<std::string> reforged_places() {
+    std::vector<std::string> all;
+    if (const char *image = getenv("APPIMAGE")) all.push_back((fs::path(image).parent_path() / "reforged").string());
+    if (user != program) all.push_back(user + "reforged");
+    all.push_back(program + "reforged");
+    return all;
+}
 std::string find_image() {
     if (const char *i = getenv("KOTOR_IMAGE")) return i;
     std::error_code e;
@@ -85,6 +92,10 @@ void remember_game(const std::string &folder) {
 }
 
 #ifdef _WIN32
+std::string quoted(const std::string &word) {   // a path ends with a backslash, which must not take the quote with it
+    const size_t end = word.find_last_not_of('\\');
+    return "\"" + word + std::string(end == std::string::npos ? word.size() : word.size() - 1 - end, '\\') + "\"";
+}
 bool can_ask() { return true; }
 std::string ask_folder() {
     CoInitialize(nullptr);
@@ -105,16 +116,17 @@ std::string ask_program() {
 }
 int run_program(const std::vector<std::string> &words, void (*line)(const std::string &)) {
     std::string command;
-    for (const std::string &w : words) command += (command.empty() ? "\"" : " \"") + w + "\"";
+    for (const std::string &w : words) command += (command.empty() ? "" : " ") + quoted(w);
     SECURITY_ATTRIBUTES s{sizeof s, nullptr, TRUE};
     HANDLE read, write;
     if (!CreatePipe(&read, &write, &s, 0)) return -1;
     SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
     STARTUPINFOA i{};
     i.cb = sizeof i; i.dwFlags = STARTF_USESTDHANDLES; i.hStdOutput = i.hStdError = write;
+    const HANDLE nothing = i.hStdInput = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &s, OPEN_EXISTING, 0, nullptr);      // Python wants one
     PROCESS_INFORMATION p{};
     const bool good = CreateProcessA(nullptr, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &i, &p);
-    CloseHandle(write);
+    CloseHandle(write); CloseHandle(nothing);
     std::string text;
     char c; DWORD n;
     while (good && ReadFile(read, &c, 1, &n, nullptr) && n) if (c == '\n') { line(text); text.clear(); } else if (c != '\r') text += c;

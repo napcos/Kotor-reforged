@@ -25,7 +25,7 @@ std::mutex lock;
 std::map<u32, std::shared_ptr<Object>> handles;
 u32 next_handle = 0x1000;
 fs::path root;
-fs::path ours;
+std::vector<fs::path> ours;            // the first one that has a file wins
 
 struct File : Object {
     FILE *f = nullptr; bool standard = false; int last = 0; std::string name; std::mutex lock;
@@ -95,16 +95,20 @@ bool handle_close(u32 h) {
 }
 static std::shared_ptr<File> file(u32 h) { return std::dynamic_pointer_cast<File>(handle_get(h)); }
 
-void files_start(const char *folder, const std::string &more) {
+void files_start(const char *folder, const std::vector<std::string> &more) {
     root = fs::absolute(folder);
-    ours = more;
+    ours.assign(more.begin(), more.end());
     int n = 0;
     for (FILE *f : {stdin, stdout, stderr}) { auto s = std::make_shared<File>(); s->f = f; s->standard = true; handles[0x10 + 4 * n++] = s; }
 }
 
 // Our own files are in the "override" folder of the game too, unless the player has one of the same name there.
 static bool is_override(const std::vector<std::string> &p) { return p.size() > 1 && lower(p[0]) == "kotor" && lower(p[1]) == "override"; }
-std::string our_path(const char *name) { std::error_code e; const fs::path p = ours / name; return fs::is_regular_file(p, e) ? p.string() : ""; }
+std::string our_path(const char *name) {
+    std::error_code e;
+    for (const fs::path &p : ours) if (fs::is_regular_file(p / name, e)) return (p / name).string();
+    return "";
+}
 static std::string stem(const fs::path &p) { return lower(p.stem().string()); }
 
 std::string host_path(const char *name) {
@@ -123,7 +127,7 @@ std::string host_path(const char *name) {
         path = next;
     }
     std::error_code e;
-    if (p.size() == 3 && is_override(p) && !fs::exists(path, e) && fs::is_regular_file(ours / p[2], e)) return (ours / p[2]).string();
+    if (p.size() == 3 && is_override(p) && !fs::exists(path, e)) if (const std::string o = our_path(p[2].c_str()); !o.empty()) return o;
     return path.string();
 }
 
@@ -244,10 +248,11 @@ static u32 win_FindFirstFileA(const char *name, FindData *out) {
     for (auto it = fs::directory_iterator(host, e); !e && it != fs::directory_iterator(); it.increment(e))
         if (matches(pattern.c_str(), lower(it->path().filename().string()).c_str())) s->found.push_back(it->path());
     if (auto p = parts(folder.c_str()); p.size() == 2 && is_override(p)) {
-        std::vector<std::string> theirs;
-        for (const fs::path &f : s->found) theirs.push_back(stem(f));
-        for (auto it = fs::directory_iterator(ours, e); !e && it != fs::directory_iterator(); it.increment(e))
-            if (matches(pattern.c_str(), lower(it->path().filename().string()).c_str()) && std::find(theirs.begin(), theirs.end(), stem(it->path())) == theirs.end()) s->found.push_back(it->path());
+        for (const fs::path &place : ours) {
+            std::vector<std::string> theirs;
+            for (const fs::path &f : s->found) theirs.push_back(stem(f));
+            for (auto it = fs::directory_iterator(place, e); !e && it != fs::directory_iterator(); it.increment(e)) if (matches(pattern.c_str(), lower(it->path().filename().string()).c_str()) && std::find(theirs.begin(), theirs.end(), stem(it->path())) == theirs.end()) s->found.push_back(it->path());
+        }
     }
     std::sort(s->found.begin() + dots, s->found.end(), [](const fs::path &a, const fs::path &b) { return lower(a.string()) < lower(b.string()); });
     if (!next_found(*s, out)) return fail(2, INVALID);

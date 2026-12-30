@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=KOTOR Reforged
+Comment=Knights of the Old Republic, recompiled
+Comment[it]=Knights of the Old Republic, ricompilato
+Exec=kotor-reforged
+Icon=kotor-reforged
+Categories=Game;RolePlaying;
+Terminal=false

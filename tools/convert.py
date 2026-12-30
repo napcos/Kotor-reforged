@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Convert swkotor.exe: find its code, run SRW, assemble, link, and pack it as kotor.img for the runtime.
 
-Usage: convert.py swkotor.exe FOLDER [-f elf64|win64]
+Usage: convert.py swkotor.exe FOLDER
 FOLDER is created if needed. It will hold code generated from the game: never publish it.
-Needs gcc, g++, nasm, binutils, and the Python modules capstone and pefile.
+Needs nasm, and the Python modules capstone and pefile. SRW is compiled with gcc and g++, unless
+KOTOR_SRW says where it is already; KOTOR_NASM can do the same for nasm.
 """
-import argparse, concurrent.futures, pathlib, re, shutil, subprocess, sys, time
+import argparse, concurrent.futures, os, pathlib, re, shutil, subprocess, sys, time
 import pefile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("exe", type=pathlib.Path); ap.add_argument("folder", type=pathlib.Path)
-ap.add_argument("-f", default="elf64", choices=("elf64", "win64"))
 args = ap.parse_args()
 exe, out = args.exe.resolve(), args.folder.resolve()
 out.mkdir(parents=True, exist_ok=True)
@@ -26,25 +26,26 @@ def tool(name, *rest):
     subprocess.run([sys.executable, ROOT / "tools" / name, *rest], check=True)
 
 
-step("building SRW")
-src, objects = ROOT / "third_party" / "srw", out / "srw"
-objects.mkdir(exist_ok=True)
-sources = [*src.glob("*.c"), *src.glob("*.cpp"), *(src / "udis86-1.7.2" / "libudis86").glob("*.c")]
+def build_srw():
+    step("building SRW")
+    src, objects = ROOT / "third_party" / "srw", out / "srw"
+    objects.mkdir(exist_ok=True)
+
+    def compile_one(path):
+        target = objects / (path.name + ".o")
+        if not target.exists() or target.stat().st_mtime < path.stat().st_mtime:
+            cpp = path.suffix == ".cpp"
+            subprocess.run(["g++" if cpp else "gcc", *(["-std=c++20"] if cpp else []), "-O2", "-w", "-DHAVE_STRING_H=1",
+                            "-I", src / "udis86-1.7.2", "-c", path, "-o", target], check=True)
+        return target
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        built = list(pool.map(compile_one, [*src.glob("*.c"), *src.glob("*.cpp"), *(src / "udis86-1.7.2" / "libudis86").glob("*.c")]))
+    subprocess.run(["g++", *built, "-o", objects / "srw"], check=True)
+    return objects / "srw"
 
 
-def compile_one(path):
-    target = objects / (path.name + ".o")
-    if not target.exists() or target.stat().st_mtime < path.stat().st_mtime:
-        cpp = path.suffix == ".cpp"
-        subprocess.run(["g++" if cpp else "gcc", *(["-std=c++20"] if cpp else []), "-O2", "-w", "-DHAVE_STRING_H=1",
-                        "-I", src / "udis86-1.7.2", "-c", path, "-o", target], check=True)
-    return target
-
-
-with concurrent.futures.ThreadPoolExecutor(4) as pool:
-    built = list(pool.map(compile_one, sources))
-srw = objects / "srw"
-subprocess.run(["g++", *built, "-o", srw], check=True)
+srw = os.environ.get("KOTOR_SRW") or build_srw()
 
 step("finding code and addresses")
 hints = ROOT / "hints"
@@ -76,9 +77,7 @@ for n in re.findall(r"^CALL ([A-Za-z_]\w*)$", text, re.M):
 (inc / "extern.inc").write_text("".join("extern %s\n" % n for n in sorted(names)))
 
 step("assembling")
-tool("assemble.py", out, "-f", args.f)
-if args.f == "elf64":
-    step("linking")
-    tool("link_test.py", exe, out)
-    tool("pack.py", out)
+tool("assemble.py", out)
+step("linking")
+tool("link.py", exe, out)
 step("done")

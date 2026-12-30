@@ -14,6 +14,9 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 - The advanced graphics options of the game: antialiasing 2x and 4x, frame buffer effects, soft shadows.
 - A smaller interface during play, with a size of your choice, and sharp text at high resolutions.
 - A new logo in the main menu and, if you add one, a sharp wide picture at the start.
+- A launcher that finds the game or asks for its folder, with the settings of the picture, the sound and the controller. The first time, it converts your `swkotor.exe` by itself.
+- Controllers: PlayStation, Xbox and all the others that SDL knows. Sticks drive the analog movement and camera that the PC game kept from the Xbox, menus and dialogues work without a mouse, and every button can be changed.
+- The echo of rooms: the original has one of 23 echoes for each room, but only for EAX sound cards. Here it is computed by the program, on any computer.
 - Native Linux and 64-bit Windows programs that share the same converted code.
 - Our own mixer in place of the Miles library, and FFmpeg in place of the Bink one.
 
@@ -23,36 +26,39 @@ The game is playable. Tested with the GOG 1.03 executable:
 
 - **Play**: new game, character creation, dialogues, movement, inventory, combat, experience, loot, saving and loading. All 97 areas of the game were opened; the story was not played from start to end.
 - **Hardware**: 1920x1080 at 144 frames a second on a real graphics card, on Linux with Wine. The native Linux program was tested with software Vulkan only.
-- **Windows**: tested with Wine and with Proton (GE-Proton 10-25), not yet on a real Windows, where only the build of the program was checked (`.github/workflows/build.yml`); `tools/convert.py` was run on Linux only.
-- **Missing**: gamepads, the echo of rooms.
-- **Steam and GOG**: the program plays with the files of either. It never reads the original `swkotor.exe`, so the encrypted one of Steam is no obstacle and is left as it is. Only *making* `kotor.img` needs the GOG 1.03 executable, because `tools/convert.py` cannot read the encrypted one.
+- **Windows**: tested with Wine and with Proton (GE-Proton 10-25), not yet on a real Windows, where only the build of the program was checked (`.github/workflows/build.yml`); the conversion was run on Linux and in Wine, with the same result to the byte.
+- **Controllers**: tried with a pretended one only (`KOTOR_PAD`), not with real hardware. Steam Controller and Steam Deck: through Steam, which shows them as an Xbox controller.
+- **Steam and GOG**: the program plays with the files of either. It never reads the original `swkotor.exe`, so the encrypted one of Steam is no obstacle and is left as it is. Only *making* `kotor.img` needs the GOG 1.03 executable, because the encrypted one cannot be converted.
 - **Antialiasing**: seen at 4x. 2x follows the same path, but the software Vulkan used for the tests does not have it.
 
 ## Running
 
-Put these next to each other in a folder of your choice, not necessarily the one of the game:
-
 | Linux | Windows, Wine, Proton |
 | --- | --- |
-| `kotor-reforged`, `kotor.img`, `reforged` | `kotor-reforged.exe`, `kotor.img`, `SDL2.dll`, `reforged` |
+| `KOTOR-Reforged-x86_64.AppImage`: make it executable and start it (glibc 2.35 or later: Ubuntu 22.04, Debian 12, Arch, Fedora, SteamOS) | `KOTOR-Reforged-Windows.zip`: extract it all and start `kotor-reforged.exe` |
 
-Start the program. It looks for the game in its own folder, then where GOG and Steam install it, and asks for the folder if it finds nothing. The folder can also be given as an argument, or written in a file `kotor-reforged.txt` next to the program.
+Choose the folder of the game, if it was not found already, and press Play. The first time, the `swkotor.exe` in that folder is converted: it takes a minute or two and 2 GB of memory, and makes `kotor.img`. This file is made from your copy of the game: **do not give it to others**.
+
+With the files of Steam, the launcher asks for the `swkotor.exe` of GOG, only for this step.
+
+`kotor.img`, the log and the name of the folder of the game are kept next to the program, or in `~/.local/share/kotor-reforged` with the AppImage. `kotor-reforged FOLDER` starts the game in that folder without the launcher.
 A graphics card with Vulkan 1.1 and BC texture compression is needed.
 
 ### Settings
 
-`kotor-reforged.ini`, made in the folder of the game at the first start:
+The launcher has them all. It writes those of the original game in `swkotor.ini`, and ours in `kotor-reforged.ini`, in the folder of the game:
 
 | Name | Meaning |
 | --- | --- |
 | `Resolution=0x0` | Resolution of the picture, such as `1920x1080`. `0x0` is the one of the monitor. Also in the game: Options, Graphics, Screen resolution |
+| `[Controller]` | `Enabled`, `Labels` (`Auto`, `Xbox`, `PlayStation`, `Steam`), `DeadZone` and `Sensitivity` in percent, `InvertX`, `InvertY`, `SwapSticks`, and a command for each button, alone or with the left shoulder (`LB+A=Inventory`) |
 | `Interface=75` | Size of text and icons during play, from 25 to 100. 100 is as large as in the original game at 800x600 |
 
 With `FullScreen=0` in `swkotor.ini` the game runs in a window.
 
 ### The `reforged` folder
 
-The game finds these files as if they were in its `override` folder, which is left alone. A file with the same name in the real `override` wins.
+It is next to the program; with the AppImage, it can be next to the AppImage or in `~/.local/share/kotor-reforged`. The game finds its files as if they were in its `override` folder, which is left alone. A file with the same name in the real `override` wins.
 
 | File | Use |
 | --- | --- |
@@ -73,7 +79,7 @@ FFmpeg (movies) and glslang (shaders) are downloaded and built by the scripts in
 Debian or Ubuntu:
 
 ```sh
-sudo apt install gcc g++ cmake make nasm binutils curl python3 python3-capstone python3-pefile libsdl2-dev
+sudo apt install gcc g++ cmake make nasm curl python3 python3-capstone python3-pefile libsdl2-dev
 ```
 
 Arch:
@@ -102,7 +108,7 @@ Install [MSYS2](https://www.msys2.org), open its **MSYS2 MINGW64** shell (not th
 
 ```sh
 pacman -S --needed git make tar curl diffutils \
-    mingw-w64-x86_64-{gcc,cmake,ninja,nasm,lld,llvm,SDL2,python,python-capstone,python-pefile}
+    mingw-w64-x86_64-{gcc,cmake,ninja,nasm,SDL2,python,python-capstone,python-pefile}
 ```
 
 Then, in the folder of this repository, in the same shell:
@@ -137,11 +143,16 @@ cmake --build build/windows -j
 cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
 ```
 
+### The packages for others
+
+`tools/release.sh linux` makes the AppImage and `tools/release.sh windows`, on Linux with mingw-w64, the zip for Windows. They hold the program, the launcher and all the tools of the conversion (Python, SRW, nasm), and nothing from the game.
+
 ## How it works
 
-- `tools/analyze.py` finds the code and the addresses in `swkotor.exe`, with the help of `hints`. SRW (`third_party/srw`) turns the code, about 24,000 functions, into x64 assembly; `nasm`, the linker and `tools/pack.py` make `kotor.img`.
+- `tools/analyze.py` finds the code and the addresses in `swkotor.exe`, with the help of `hints`. SRW (`third_party/srw`) turns the code, about 24,000 functions, into x64 assembly; `nasm` and `tools/link.py` make `kotor.img`.
 - `runtime` loads the image and stands in for Windows: files, memory, threads, window, input, exceptions, sound, movies and graphics, with SDL 2. The converted code still sees 32-bit addresses.
 - `runtime/gl_vulkan.cpp` keeps the OpenGL state that the game asks for, `runtime/shaders.cpp` makes shaders from it, and `runtime/vulkan.cpp` talks to the graphics card.
+- `runtime/launcher.cpp` is the launcher, `runtime/pad.cpp` the controllers, `runtime/reverb.hpp` the echo of rooms.
 - `runtime/display.cpp` holds the changes for modern screens.
 - `tools/compare.py` (needs the Python module `unicorn`) runs every function, original and converted, with the same random values. About 16 differ in each run; many stop early with random values, so it does not cover all of the code.
 
@@ -160,13 +171,16 @@ cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
 | --- | --- |
 | `KOTOR_LOG=1` | writes what the program does |
 | `KOTOR_TRACE=Window\|Message` | also the calls whose names contain these words |
+| `KOTOR_PAD=file` | pretends a controller, which does what is added to the file: lines such as `A 1`, `A 0`, `LX -0.5` |
+| `KOTOR_QUIET=1` | no launcher and no questions |
+| `KOTOR_LANGUAGE=it` | the launcher in Italian, or `en`, whatever the language of the system |
 | `KOTOR_TEST=1` | checks exceptions at the start |
 | `KOTOR_WINDOW=1280x720` | runs in a window of this size |
 | `KOTOR_GPU=1` | uses graphics card number 1 |
 | `KOTOR_VALIDATE=1` | turns on the Vulkan validation layers |
 | `KOTOR_OPENGL=1` | draws with the OpenGL of the system, for comparisons (`zink`: the one of Mesa on Vulkan) |
 
-Without `KOTOR_LOG`, the log goes to `kotor-reforged.log` next to the program.
+Without `KOTOR_LOG`, the log goes to `kotor-reforged.log` next to the program (in `~/.local/share/kotor-reforged` with the AppImage).
 
 ## License
 

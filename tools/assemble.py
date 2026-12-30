@@ -4,13 +4,13 @@ reach their target: make those near and assemble again until none is left.
 
 Usage: assemble.py FOLDER [-f elf64|win64] [-I INCLUDES]
 """
-import argparse, collections, pathlib, re, subprocess, sys
+import argparse, collections, os, pathlib, re, subprocess, sys
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("folder", type=pathlib.Path); ap.add_argument("-f", default="elf64"); ap.add_argument("-I", default="inc")
 args = ap.parse_args()
 for turn in range(10):
-    run = subprocess.run(["nasm", "-f" + args.f, "-O1", "-w+orphan-labels", "-w-number-overflow",
+    run = subprocess.run([os.environ.get("KOTOR_NASM") or "nasm", "-f" + args.f, "-O1", "-w+orphan-labels", "-w-number-overflow",
                           "-i" + args.I.rstrip("/") + "/", "kotor.asm", "-o", "kotor.o"],
                          cwd=args.folder, stderr=subprocess.PIPE, text=True)
     far, other = collections.defaultdict(set), []

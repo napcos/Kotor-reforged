@@ -25,7 +25,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "../third_party/stb/stb_image.h"
 #pragma GCC diagnostic pop
-extern "C" { extern const u8 logo_png[], logo_png_end[], font_text[], font_text_end[], font_title[], font_title_end[]; }
+extern "C" { extern const u8 logo_png[], logo_png_end[], icon_png[], icon_png_end[], font_text[], font_text_end[], font_title[], font_title_end[]; }
 namespace fs = std::filesystem;
 
 namespace {
@@ -170,7 +170,7 @@ std::string folder, message; bool bad;          // message: at the bottom; bad: 
 const char *const VIDEO_PART = "Graphics Options", *const SOUND_PART = "Sound Options", *const OUR_PART = "KOTOR Reforged";
 
 void settings_open() {
-    files_start(folder.c_str(), "");
+    files_start(folder.c_str(), reforged_places());
     Settings s;
     SDL_DisplayMode m{1920, 1080};
     SDL_GetDesktopDisplayMode(0, &m);
@@ -567,8 +567,8 @@ std::string launcher(std::string first) {
     folder = first;
     stbtt_InitFont(&fonts[0].info, font_text, 0); stbtt_InitFont(&fonts[1].info, font_title, 0);
     picture_load(logo, logo_png, size_t(logo_png_end - logo_png));
-    for (const std::string &place : {user_place(), program_place()}) if (back.bits.empty())
-        if (FILE *f = fopen((place + "reforged/splash.jpg").c_str(), "rb")) {
+    for (const std::string &place : reforged_places()) if (back.bits.empty())
+        if (FILE *f = fopen((place + "/splash.jpg").c_str(), "rb")) {
             std::vector<u8> all; u8 part[65536];
             for (size_t n; (n = fread(part, 1, sizeof part, f)) > 0;) all.insert(all.end(), part, part + n);
             fclose(f);
@@ -584,16 +584,9 @@ std::string launcher(std::string first) {
     if (!renderer) { note("no launcher: %s", SDL_GetError()); if (window) SDL_DestroyWindow(window); return first; }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_SetWindowMinimumSize(window, 800, 500);
-    {   // the icon: the middle of the logo
-        picture_size(logo, 250);
-        if (SDL_Surface *all = SDL_CreateRGBSurfaceWithFormatFrom(logo.bits.data(), logo.w, logo.h, 32, logo.w * 4, SDL_PIXELFORMAT_ABGR8888)) {
-            if (SDL_Surface *icon = SDL_CreateRGBSurfaceWithFormat(0, 128, 128, 32, SDL_PIXELFORMAT_ABGR8888)) {
-                SDL_Rect to{0, (128 - 128 * logo.h / logo.w) / 2, 128, 128 * logo.h / logo.w};
-                SDL_BlitScaled(all, nullptr, icon, &to); SDL_SetWindowIcon(window, icon); SDL_FreeSurface(icon);
-            }
-            SDL_FreeSurface(all);
-        }
-    }
+    Picture small;
+    picture_load(small, icon_png, size_t(icon_png_end - icon_png));
+    if (SDL_Surface *icon = small.bits.empty() ? nullptr : SDL_CreateRGBSurfaceWithFormatFrom(small.bits.data(), small.w, small.h, 32, small.w * 4, SDL_PIXELFORMAT_ABGR8888)) { SDL_SetWindowIcon(window, icon); SDL_FreeSurface(icon); }
     if (is_game(folder)) settings_open();
     make_rows();
     PadState before; Order repeating = UP; u32 again = 0;

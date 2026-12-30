@@ -9,6 +9,7 @@ inline const char *say(const char *it, const char *en) { return italian() ? it :
 void places_start();
 const std::string &program_place();             // both end with a slash
 const std::string &user_place();
+std::vector<std::string> reforged_places();     // the folders `reforged` with files that we or the player add
 std::string find_image();                       // kotor.img; "" when it has to be made
 bool is_game(const std::string &folder);
 std::string find_game();                        // the last one, or where GOG and Steam put it; ""
@@ -16,6 +17,7 @@ void remember_game(const std::string &folder);
 std::string ask_folder();                       // with the dialog of the system; "" when given up
 std::string ask_program();                      // a swkotor.exe
 bool can_ask();
+std::string quoted(const std::string &word);     // for a command line of Windows
 // Runs a program without a window of its own, and gives each line that it writes
 int run_program(const std::vector<std::string> &words, void (*line)(const std::string &));
 

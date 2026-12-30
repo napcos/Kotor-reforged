@@ -5,8 +5,11 @@ The rest of this repository is under the GNU GPL, version 3 (`LICENSE`), except 
 - `third_party/srw`: SRW, by Roman Pauer. See its README.
 - `runtime/x64`: support macros for the output of SRW, copied unchanged from `SRW-games/Septerra Core/SRW/x64` of the same project and commit. MIT, see the header of each file.
 - `third_party/minimp3`: `minimp3.h` from [minimp3](https://github.com/lieff/minimp3), master branch on 2026-12-30, unchanged. CC0, see the header of the file.
+- `third_party/stb`: `stb_truetype.h` and `stb_image.h` from [stb](https://github.com/nothings/stb), master branch on 2026-12-30, unchanged. MIT or public domain, see the end of each file.
+- `third_party/rajdhani`: the font of the launcher, [Rajdhani](https://github.com/google/fonts/tree/main/ofl/rajdhani) by Indian Type Foundry, unchanged. SIL Open Font License 1.1 (`OFL.txt`).
 - FFmpeg 7.1.1, not kept here: `tools/ffmpeg.sh` downloads the source, unchanged, and builds only the reader of Bink movies and JPEG pictures, which is linked into the program. LGPL 2.1 or later: whoever distributes the program must follow it (text of the license, source of FFmpeg, and the means to link again).
 - glslang 15.1.0 and Vulkan-Headers 1.3.275, not kept here: `tools/glslang.sh` downloads them, unchanged. glslang is linked into the program: BSD, MIT, Apache 2.0 and, for its generated parser, GPL 3 with the Bison exception (its LICENSE.txt). Vulkan-Headers: Apache 2.0 or MIT.
+- Only in the packages, not kept here, downloaded unchanged by `tools/release.sh`: SDL 2.32.10 (zlib license; the one for Linux as compiled for `pysdl2-dll`), Python 3.12.8 as compiled by [python-build-standalone](https://github.com/astral-sh/python-build-standalone) (PSF license, less the parts that are not used), capstone 5.0.7 (BSD), pefile 2024.8.26 (MIT), nasm 2.16.01 (BSD), and the start of the AppImage from [type2-runtime](https://github.com/AppImage/type2-runtime) (MIT).
 - `hints/functions.txt`: addresses from `kotor1_0_3.db` of [Kotor Patch Manager](https://github.com/LaneDibello/Kotor-Patch-Manager), under this license:
 
 ```

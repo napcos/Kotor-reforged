@@ -22,7 +22,7 @@ static int start_again(const std::string &folder, char **argv) {
     (void)argv;
     char self[MAX_PATH] = {};
     GetModuleFileNameA(nullptr, self, sizeof self);
-    std::string command = "\"" + std::string(self) + "\" \"" + folder + "\"";
+    std::string command = quoted(self) + " " + quoted(folder);
     STARTUPINFOA i{};
     i.cb = sizeof i;
     PROCESS_INFORMATION p{};
@@ -74,7 +74,7 @@ int main(int argc, char **argv) {
     memory_start();
     u32 entry;
     image_load(image.c_str(), entry);
-    files_start(folder.c_str(), program_place() + "reforged");
+    files_start(folder.c_str(), reforged_places());
     thread_start(0x800000);
     faults_start();
     note("starting at %s", where(entry).c_str());

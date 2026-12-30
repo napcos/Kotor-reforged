@@ -39,11 +39,13 @@ else()
 endif()
 add_custom_command(TARGET kotor-reforged POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/reforged $<TARGET_FILE_DIR:kotor-reforged>/reforged)
 if(WIN32)
+    enable_language(RC)
+    target_sources(kotor-reforged PRIVATE tools/release/kotor-reforged.rc)          # the icon
     target_link_libraries(kotor-reforged PRIVATE ole32 comdlg32)
     target_link_options(kotor-reforged PRIVATE -mwindows -static-libgcc -static-libstdc++ -static -s
         -Wl,--image-base=0x400000,--disable-dynamicbase,--disable-high-entropy-va,-Ttext=0x836000)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_custom_command(TARGET kotor-reforged POST_BUILD COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/fixed_place.py $<TARGET_FILE:kotor-reforged> 0x836000)
 else()
-    target_link_options(kotor-reforged PRIVATE -static-libgcc -static-libstdc++)
+    target_link_options(kotor-reforged PRIVATE -static-libgcc -static-libstdc++ LINKER:-rpath,$ORIGIN/lib)       # lib: our own SDL, in the AppImage
 endif()
