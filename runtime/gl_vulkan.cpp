@@ -741,6 +741,18 @@ static bool widen(const Context &x, const std::vector<Vertex> &v, const Texture 
     }
     return true;
 }
+// In the texture the letters of a row touch the ones of the next row. Drawn larger, a line of those would show above and
+// below them: the edges are left out, by so many pixels of the texture
+static void trim_letter(Vertex *v, float height) {
+    int low = 0, high = 0;
+    for (int i = 1; i < 4; i++) { if (v[i].v[3][1] < v[low].v[3][1]) low = i; if (v[i].v[3][1] > v[high].v[3][1]) high = i; }
+    const float v0 = v[low].v[3][1], v1 = v[high].v[3][1], y0 = v[low].v[0][1], y1 = v[high].v[0][1], cut = 0.6f / std::max((v1 - v0) * height, 4.0f);
+    for (int i = 0; i < 4; i++) {
+        const bool top = v[i].v[3][1] > (v0 + v1) / 2;
+        v[i].v[3][1] = top ? v1 - (v1 - v0) * cut : v0 + (v1 - v0) * cut;
+        v[i].v[0][1] = top ? y1 - (y1 - y0) * cut : y0 + (y1 - y0) * cut;
+    }
+}
 static void draw_vertices(Context &x, u32 mode, const std::vector<Vertex> &given) {     // glBegin .. glEnd
     Shaders h;
     if (given.empty() || !ready(x, h)) return;
@@ -754,7 +766,19 @@ static void draw_vertices(Context &x, u32 mode, const std::vector<Vertex> &given
         x.s.viewport[0] = x.s.viewport[1] = 0; x.s.viewport[2] = i32(t.game_width); x.s.viewport[3] = i32(t.game_height); t.zoom = 1;
         put_vertices(x, mode, wide, h);
         std::memcpy(x.s.viewport, old, sizeof old); t.zoom = zoom;
-    } else put_vertices(x, mode, given, h);
+        return;
+    }
+    if (!x.s.on.depth && !x.s.on.vertex_program && !x.projection.back().m[11]) {
+        h.flat = true;
+        for (const Vertex &p : given) h.flat &= p.v[3][0] > -0.002f && p.v[3][0] < 1.002f && p.v[3][1] > -0.002f && p.v[3][1] < 1.002f;
+    }
+    if (mode == GL_QUADS && h.used[0] && h.used[0]->times > 1) {        // letters
+        std::vector<Vertex> cut = given;
+        for (size_t i = 0; i + 4 <= cut.size(); i += 4) trim_letter(&cut[i], float(h.used[0]->image.height) / float(h.used[0]->times));
+        put_vertices(x, mode, cut, h);
+        return;
+    }
+    put_vertices(x, mode, given, h);
 }
 
 // ---- Contexts
