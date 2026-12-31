@@ -33,6 +33,7 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 - Controllers: PlayStation, Xbox and all the others that SDL knows. Sticks drive the analog movement and camera that the PC game kept from the Xbox, menus and dialogues work without a mouse, and every button can be changed.
 - The echo of rooms: the original has one of 23 echoes for each room, but only for EAX sound cards. Here it is computed by the program, on any computer.
 - Native Linux and 64-bit Windows programs that share the same converted code.
+- A known bug of the original is gone: above about 74 frames a second the player could stay stuck in or after a fight, because the keys did not stop the combat actions.
 - Our own mixer in place of the Miles library, and FFmpeg in place of the Bink one.
 
 ## State
@@ -202,7 +203,7 @@ cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
 - `runtime/rays.cpp` is the ray tracing. The solid part of the scene is drawn as always, while each piece is also kept with its place in the world, skinned as the vertex program of the game would. Then compute shaders (`runtime/rays_shaders.hpp`) send rays from every pixel, average the result over time and nearby pixels, and correct the picture before the game draws glass, smoke and interface.
 - `runtime/menu.cpp` adds our rows to the advanced graphics options of the game.
 - `runtime/launcher.cpp` is the launcher, `runtime/pad.cpp` the controllers, `runtime/reverb.hpp` the echo of rooms.
-- `runtime/display.cpp` holds the changes for modern screens.
+- `runtime/display.cpp` holds the changes for modern screens, `runtime/fixes.cpp` the fixes for bugs of the original game.
 - `tools/compare.py` (needs the Python module `unicorn`) runs every function, original and converted, with the same random values. About 16 differ in each run; many stop early with random values, so it does not cover all of the code.
 
 | Folder | Content |
