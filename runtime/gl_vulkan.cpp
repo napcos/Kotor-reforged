@@ -639,7 +639,11 @@ static bool main_view(const Context &x, const Target &t) {
     return !x.pbuffer && p.m[11] == -1 && p.m[0] > 0 && p.m[5] > 0 && x.s.viewport[2] >= i32(t.game_width) - 2 && x.s.viewport[3] * 2 > i32(t.game_height) && x.modelview.size() > 1 && t.zoom == 1;
 }
 static bool rays_begun;                     // in this picture
+// The soft shadows of the game: it keeps a copy of the picture, draws the shadows alone, copies and blurs them, and puts all together.
+// That happens before characters and doors are drawn, so the rays have to wait
+static bool soft_shadows_now;
 static void scene_done(Context &x) {
+    if (soft_shadows_now) return;
     if (!rays_waiting() || !x.window || x.pbuffer) return;
     rays_draw(*target_of(x.window), scene_view);
     rays_begun = true;
@@ -836,8 +840,8 @@ static VkFormat array_format(const Array &a) {
 }
 // Some characters have parts that glow, drawn with the rest of them: other solid things follow, and the rays have to wait for them.
 // What is really transparent comes later, when the game no longer looks at the stencil of its shadows and has turned its lights off
-struct Started { bool blend, depth, write, stencil, lighting, color, main; };
-static Started rays_started;                // by a draw of this kind
+struct Started { const char *by; bool blend, depth, write, stencil, lighting, color, main; };
+static Started rays_started;                // by what, and its state
 static u32 late_pieces;                     // solid things that came after that, so without rays
 static bool glow_of_thing(Context &x) {
     const State &s = x.s;
@@ -850,7 +854,7 @@ static bool scene_before(Context &x) {
     if (p == STENCIL_SHADOW && ray_settings().shadows) return false;
     if (p == OTHER && !glow_of_thing(x)) {
         const State &s = x.s;
-        rays_started = {s.on.blend, s.on.depth, s.depth.write, s.on.stencil, s.on.lighting, s.color.mask[0], main_view(x, *target_now(x))};
+        if (!soft_shadows_now) rays_started = {"draw", s.on.blend, s.on.depth, s.depth.write, s.on.stencil, s.on.lighting, s.color.mask[0], main_view(x, *target_now(x))};
         scene_done(x);
     }
     return true;
@@ -1023,12 +1027,12 @@ static Context &cx() {
 static void swap(SDL_Window *w) {
     TURN;
     for (auto &c : contexts) if (c && c->window == w) scene_done(*c);
-    static int told;
-    if (late_pieces && told < 20) {
+    static int told; static u32 told_at;
+    if (late_pieces && told < 40 && SDL_GetTicks() - told_at > 2000) {
         const Started &r = rays_started;
-        told++; note("rays: %u things came too late, after blend %d depth %d write %d stencil %d lighting %d color %d main %d", late_pieces, r.blend, r.depth, r.write, r.stencil, r.lighting, r.color, r.main);
+        told++; told_at = SDL_GetTicks(); note("rays: %u things came too late, after a %s, blend %d depth %d write %d stencil %d lighting %d color %d main %d", late_pieces, r.by ? r.by : "?", r.blend, r.depth, r.write, r.stencil, r.lighting, r.color, r.main);
     }
-    late_pieces = 0; rays_begun = false;
+    late_pieces = 0; rays_begun = soft_shadows_now = false;
     rays_end();
     Target &t = *target_of(w);
     if (int(t.game_width) == display().game_width && int(t.game_height) == display().game_height) menu_zoom = t.zoom;
@@ -1623,6 +1627,7 @@ static void copy_target(Target &s, u32 target, u32 n, i32 tx, i32 ty, i32 x, i32
 }
 static void copy_screen(u32 target, u32 n, i32 tx, i32 ty, i32 x, i32 y, i32 w, i32 h) {
     if (target != GL_TEXTURE_2D && !face_of(target) && target != 0x8515) return;
+    if (!soft_shadows_now && rays_waiting()) rays_started = {"copy"};
     scene_done(cx());
     if (Target *s = target_now(cx())) copy_target(*s, target, n, tx, ty, x, y, w, h);
 }
@@ -1898,3 +1903,13 @@ static struct Start {
     }
 } start;
 #endif
+
+// Each of the two has a way for the cards of ATI and one for those of NVIDIA. Here it is always the first, in a function of its own
+static void soft_shadows_begin(Guest &g) { soft_shadows_now = true; g.eip = guest_function(0x42d140); }
+static void soft_shadows_end(Guest &g) {
+    call(guest_function(0x42d250));
+    soft_shadows_now = false;
+    g.eip = *at<u32>(g.esp); g.esp += 4;
+}
+static const Replacement soft_shadows[] = { {0x42d1c0, "soft_shadows_begin", soft_shadows_begin}, {0x42d9a0, "soft_shadows_end", soft_shadows_end} };
+static Replacements soft_shadows_replaced(soft_shadows, std::size(soft_shadows));
