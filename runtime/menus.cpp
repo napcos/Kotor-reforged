@@ -258,13 +258,13 @@ void main_menu(Panel &p) {
 }
 // What is said, and the answers. Their places are found while they are shown: see talk.cpp
 void dialog(Panel &p) {
-    if (Struct *c = p.find("LBL_MESSAGE")) p.words(*c, "fnt_d16x16", TOP_LEFT, WHITE);
+    if (Struct *c = p.find("LBL_MESSAGE")) p.words(*c, "fnt_d16x16", TOP_MIDDLE, WHITE);
     if (Struct *c = p.find("LB_REPLIES")) {
         c->get("LEFTSCROLLBAR", 0).data.assign(4, 0);
         if (Struct *s = c->part("SCROLLBAR")) set_extent(*s, {532, 0, 12, 98});
         if (Struct *r = c->part("PROTOITEM")) set_extent(*r, {0, 0, 528, 19});
     }
-    for (int i = 0; i < 2; i++) p.frame({0, 0, 544, 100}, "p");
+    p.frame({0, 0, 544, 100}, "p"); p.frame({0, 0, 544, 100}, "s");
 }
 const std::map<std::string, void (*)(Panel &)> own = {{"mainmenu", main_menu}, {"dialog", dialog}, {"top", tabs}, {"inventory", inventory}, {"equip", equipment}, {"character", character}, {"abilities", abilities}, {"messages", messages}, {"journal", journal}, {"map", map}, {"optionsingame", options_menu}};
 
@@ -446,8 +446,8 @@ void panel_draw(Guest &g) {
     const u32 p = g.ecx, how = at<u32>(g.esp)[1];
     if (*at<u32>(p) == MAIN_MENU) title_frame();
     const bool talk = menus_on() && is_talk(p);
-    u32 talk_frame = 0;
-    if (talk && !talk_draw(p, talk_frame)) { go_back(g, 1); return; }
+    int only = 1000;                    // of our frames
+    if (talk && !talk_draw(p, only)) { go_back(g, 1); return; }
     const Extent &e = *at<Extent>(p + 4);
     const u32 screen = *at<u32>(p + 0x18);
     if (*at<u32>(p + 0x44) & 0x80 && e.left >= 0 && e.top >= 0 && e.height > 0 && e.width > 0 && e.left + e.width <= *at<short>(screen + 0x6c) && e.top + e.height <= *at<short>(screen + 0x6e)) {
@@ -463,8 +463,7 @@ void panel_draw(Guest &g) {
             call_method(at<u32>(*at<u32>(back))[0xc / 4], back, how);
             const u32 scene = *at<u32>(p) == MAIN_MENU ? p + 0x360 : 0;         // behind our frames
             if (scene) draw(scene);
-            if (talk_frame) draw(talk_frame);
-            else if (const auto f = frames_of.find(p); !talk && f != frames_of.end()) for (u32 c : f->second) draw(c);
+            if (const auto f = frames_of.find(p); f != frames_of.end()) for (u32 c : f->second) if (only-- > 0) draw(c);
             for (i32 i = 0; i < i32(count); i++) { const u32 c = at<u32>(*at<u32>(p + 0x20))[i]; if (c && c != scene && *at<u32>(c + 0x44) & 2) draw(c); }
             call(guest_function(0x459580));
         }

@@ -2,4 +2,4 @@
 #pragma once
 #include "guest.hpp"
 bool is_talk(u32 panel);
-bool talk_draw(u32 panel, u32 &frame);      // before it is drawn: puts everything in its place. False: not to be drawn
+bool talk_draw(u32 panel, int &frames);     // before it is drawn: puts everything in its place, and says how many of our frames to draw. False: not to be drawn

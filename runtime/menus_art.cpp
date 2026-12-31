@@ -18,7 +18,7 @@ void frame_parts(const std::string &folder, const std::string &c, const std::str
 
 void menus_draw(const std::string &folder, float s) {
     auto parts = [&](const char *kind, Color fill, Color edge, float size = 8) { const std::string n = std::string("rfm_") + kind; frame_parts(folder, n + "c", n + "e", n + "f", fill, edge, size, s); };
-    parts("p", FILL, EDGE); parts("q", INNER, SOFT); parts("g", {0.02f, 0.04f, 0.07f, 0.58f}, EDGE);
+    parts("p", FILL, EDGE); parts("q", INNER, SOFT); parts("s", INNER, faint(PALE, 0.28f)); parts("g", {0.02f, 0.04f, 0.07f, 0.58f}, EDGE);
     // Behind everything: dark, lighter above, with a glow in the middle
     {
         Picture p(512, 512, 1);
