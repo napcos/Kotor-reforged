@@ -1,6 +1,7 @@
 // The pictures of our interface. Each is made of a few shapes, computed for the size it has on this screen, so it is sharp
 // at every resolution. The game reads them as if they were in its `override` folder.
 #include "hud.hpp"
+#include "drawing.hpp"
 #include "menu.hpp"
 #include "pad.hpp"
 #include <map>
@@ -20,74 +21,7 @@ extern "C" { extern const u8 font_title[]; }
 HudSizes hud_sizes{300, 30, 246, 34, 124, 38, 66, 98, 86, 66, 58, 184, 84, 480, 40};
 
 namespace {
-struct Color { float r, g, b, a = 1; };
-constexpr Color DARK{0.02f, 0.03f, 0.05f, 0.80f}, BLUE{0.25f, 0.68f, 1.0f}, DIM{0.16f, 0.42f, 0.66f}, RED{1.0f, 0.27f, 0.22f}, GLOW{0.10f, 0.30f, 0.48f, 0.85f}, EMBER{0.42f, 0.09f, 0.08f, 0.85f}, WHITE{0.93f, 0.97f, 1.0f};
-struct Point { float x, y; };
-
-// ---- Shapes: how far a point is from their edge, less than zero inside
-float box(Point p, float x, float y, float w, float h, float r) {
-    const float a = std::abs(p.x - x - w / 2) - w / 2 + r, b = std::abs(p.y - y - h / 2) - h / 2 + r;
-    return std::hypot(std::max(a, 0.f), std::max(b, 0.f)) + std::min(std::max(a, b), 0.f) - r;
-}
-float circle(Point p, float x, float y, float r) { return std::hypot(p.x - x, p.y - y) - r; }
-float line(Point p, Point a, Point b, float half) {
-    const float dx = b.x - a.x, dy = b.y - a.y, t = std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy), 0.f, 1.f);
-    return std::hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) - half;
-}
-float polygon(Point p, const std::vector<Point> &v) {
-    float d = 1e9f; bool in = false;
-    for (size_t i = 0, j = v.size() - 1; i < v.size(); j = i++) {
-        d = std::min(d, line(p, v[i], v[j], 0));
-        if ((v[i].y > p.y) != (v[j].y > p.y) && p.x < (v[j].x - v[i].x) * (p.y - v[i].y) / (v[j].y - v[i].y) + v[i].x) in = !in;
-    }
-    return in ? -d : d;
-}
-float ring(float d, float half) { return std::abs(d) - half; }
-
-struct Picture {
-    float scale; int w, h; std::vector<float> c;        // colour, multiplied by its alpha
-    Picture(float width, float height, float s) : scale(s), w(std::max(int(std::lround(width * s)), 1)), h(std::max(int(std::lround(height * s)), 1)), c(size_t(w) * h * 4) {}
-    template <class F> void shape(Color k, F distance) {
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-            const float cover = std::clamp(0.5f - distance(Point{(float(x) + 0.5f) / scale, (float(y) + 0.5f) / scale}) * scale, 0.f, 1.f) * k.a;
-            if (cover <= 0) continue;
-            float *p = &c[(size_t(y) * w + x) * 4];
-            const float in[4] = {k.r, k.g, k.b, 1};
-            for (int i = 0; i < 4; i++) p[i] = in[i] * cover + p[i] * (1 - cover);
-        }
-    }
-    void cut(float (*distance)(Point)) {
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-            const float rest = 1 - std::clamp(0.5f - distance(Point{(float(x) + 0.5f) / scale, (float(y) + 0.5f) / scale}) * scale, 0.f, 1.f);
-            for (int i = 0; i < 4; i++) c[(size_t(y) * w + x) * 4 + i] *= rest;
-        }
-    }
-    void frame(Color fill, Color edge, float width, float height, float round, float thick = 1.4f) {
-        const float in = thick / 2 + 0.3f;
-        shape(fill, [&](Point p) { return box(p, in, in, width - 2 * in, height - 2 * in, round); });
-        shape(edge, [&](Point p) { return ring(box(p, in, in, width - 2 * in, height - 2 * in, round), thick / 2); });
-    }
-    void save(const std::string &folder, const char *name, bool light = false) const {       // light is added to what is behind
-        FILE *f = fopen((folder + "/" + name + ".tga").c_str(), "wb");
-        if (!f) { note("cannot write %s in %s", name, folder.c_str()); return; }
-        u8 head[18] = {0, 0, 2};
-        head[12] = u8(w); head[13] = u8(w >> 8); head[14] = u8(h); head[15] = u8(h >> 8); head[16] = 32; head[17] = 8;
-        std::vector<u8> out(size_t(w) * h * 4);
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {       // from the lowest row
-            const float *p = &c[(size_t(y) * w + x) * 4];
-            u8 *o = &out[(size_t(h - 1 - y) * w + x) * 4];
-            const float a = p[3];
-            for (int i = 0; i < 3; i++) o[2 - i] = u8(std::clamp(light ? p[i] : a > 0 ? p[i] / a : 0.f, 0.f, 1.f) * 255 + 0.5f);
-            o[3] = u8(std::clamp(a, 0.f, 1.f) * 255 + 0.5f);
-        }
-        fwrite(head, 1, sizeof head, f); fwrite(out.data(), 1, out.size(), f); fclose(f);
-        // Shown pixel for pixel, so with no smaller copies of it
-        if ((f = fopen((folder + "/" + name + ".txi").c_str(), "wb"))) { if (light) fputs("blending additive\r\n", f); fputs("mipmap 0\r\ndownsamplemax 0\r\ndownsamplemin 0\r\ncompresstexture 0\r\n", f); fclose(f); }
-    }
-};
-
 // ---- Icons, on a field of 24 by 24
-using Icon = float (*)(Point);
 float equipment(Point p) {      // a blaster
     return std::min({polygon(p, {{2, 7}, {17, 7}, {17, 8.3f}, {22, 8.3f}, {22, 10.2f}, {17, 10.2f}, {17, 12}, {10.5f, 12}, {8.6f, 18.5f}, {4.4f, 18.5f}, {6, 12}, {2, 11}}), box(p, 8, 4, 6, 1.6f, 0.5f), ring(box(p, 10.2f, 11.5f, 3.6f, 3.4f, 1.3f), 0.55f)});
 }
@@ -127,24 +61,23 @@ float stealth(Point p) {        // an eye, with a line across
     const float eye = std::max(circle(p, 12, 19.2f, 12), circle(p, 12, 4.8f, 12)), shape = std::max(eye, -std::max(eye + 1.7f, -circle(p, 12, 12, 2.7f)));
     return std::min(std::max(shape, 1.1f - line(p, {4.5f, 19.5f}, {19.5f, 4.5f}, 0.8f)), line(p, {4.5f, 19.5f}, {19.5f, 4.5f}, 0.8f));
 }
-void draw_icon(Picture &i, Icon icon, Color k, float x, float y, float size) { i.shape(k, [&](Point p) { return icon({(p.x - x) * 24 / size, (p.y - y) * 24 / size}) * size / 24; }); }
-
-Color faint(Color c, float a) { c.a = a; return c; }
 }
+const Icon menu_icons[8] = {equipment, inventory, character, abilities, messages, quests, map_icon, options};
 
 // ---- Letters. The game takes them from a picture with the places of all 256; how large they are does not depend on its pixels
-static void draw_font(const std::string &folder, const char *name, const u8 *file, float height, float scale) {
+void draw_font(const std::string &folder, const char *name, float height, int line, float scale) {
+    const u8 *const file = font_title;
     // In the code page of the language: here the one of western Europe
     static const u16 special[32] = {0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17d, 0, 0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0, 0x17e, 0x178};
     stbtt_fontinfo font;
     if (!stbtt_InitFont(&font, file, 0)) return;
-    const float cell = height * 1.32f, s = scale;               // of the game
+    const float cell = float(line), s = scale;               // of the game
     const int side = int(std::ceil(cell * s)) + 2;
     int size = 2048;            // larger than the letters of the game, which the renderer enlarges by itself
     while (size < 16 * side) size *= 2;
     const float k = stbtt_ScaleForMappingEmToPixels(&font, height * s);
     int up, down, gap; stbtt_GetFontVMetrics(&font, &up, &down, &gap);
-    const float base = std::round(height * 0.98f * s);
+    const float rise = std::min(0.98f, cell / height - 0.27f) * height, base = std::round(rise * s);
     Picture sheet(float(size), float(size), 1);
     std::string low, high;
     for (int c = 0; c < 256; c++) {
@@ -179,7 +112,7 @@ static void draw_font(const std::string &folder, const char *name, const u8 *fil
         if (!f) return;
         // A whole number for the height of a line: places are whole, and a line that does not fit is not drawn
         fprintf(f, "mipmap 0\r\ncompresstexture 0\r\ndownsamplemax 0\r\ndownsamplemin 0\r\nnumchars 256\r\nfontheight %f\r\nbaselineheight %f\r\ntexturewidth %f\r\nspacingR 0.0\r\nspacingB 0.0\r\ncaretindent -0.01\r\nupperleftcoords 256\r\n%slowerrightcoords 256\r\n%s",
-                double(std::floor(cell) / 100), double(height * 0.98f / 100), double(float(size) / s / 100), low.c_str(), high.c_str());
+                double(cell / 100), double(rise / 100), double(float(size) / s / 100), low.c_str(), high.c_str());
         fclose(f);
     }
 }
@@ -243,8 +176,8 @@ void hud_draw(const std::string &folder, float s) {
         { Picture p(64, 64, 2); p.shape(k, [](Point q) { return std::min(line(q, {12, 32}, {40, 12}, 2.6f), line(q, {12, 32}, {40, 52}, 2.6f)); }); p.save(folder, (kind + "arrow").c_str(), true); }
     }
     { Picture p(64, 64, 2); p.shape(RED, [](Point q) { q = {32 - std::fabs(q.x - 32), 32 - std::fabs(q.y - 32)}; return std::min(line(q, {20, 20}, {20, 9}, 1.5f), line(q, {20, 20}, {9, 20}, 1.5f)); }); p.save(folder, "combatreticle", true); }
-    draw_font(folder, "rfh_font", font_title, 17, s);
-    draw_font(folder, "rfh_small", font_title, 14, s);
+    draw_font(folder, "rfh_font", 17, 22, s);
+    draw_font(folder, "rfh_small", 14, 18, s);
 }
 
 // ---- The buttons of a controller, and words next to them

@@ -4,6 +4,7 @@
 #include "display.hpp"
 #include "files.hpp"
 #include "hud.hpp"
+#include "menus.hpp"
 #include "rays.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -200,6 +201,7 @@ void panel_loaded(Guest &g) {
         if (*at<u32>(panel) == GRAPHICS_TABLE && !shape.panel) add_shape(panel);
         const u32 file = *at<u32>(panel + 0x2c);
         if (*at<u32>(panel) == HUD_TABLE) hud_loaded(panel);
+        else if (const u32 key = file ? *at<u32>(file + 0x14) : 0) { char name[17] = {}; std::memcpy(name, at(key), 16); menus_loaded(panel, name); }
         if (*at<u32>(panel) == 0x756dc8 || *at<u32>(panel) == 0x755c60) hud_message(panel, *at<u32>(panel) == 0x756dc8);
         call_method(guest_function(0x409b80), file);
         if (file) method(file, 0, 1u);
