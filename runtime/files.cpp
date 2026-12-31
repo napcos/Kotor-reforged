@@ -102,6 +102,8 @@ void files_start(const char *folder, const std::vector<std::string> &more) {
     for (FILE *f : {stdin, stdout, stderr}) { auto s = std::make_shared<File>(); s->f = f; s->standard = true; handles[0x10 + 4 * n++] = s; }
 }
 
+void files_more(const std::string &folder) { ours.push_back(folder); }
+
 // Our own files are in the "override" folder of the game too, unless the player has one of the same name there.
 static bool is_override(const std::vector<std::string> &p) { return p.size() > 1 && lower(p[0]) == "kotor" && lower(p[1]) == "override"; }
 std::string our_path(const char *name) {

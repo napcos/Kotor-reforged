@@ -3,6 +3,7 @@
 #include "menu.hpp"
 #include "display.hpp"
 #include "files.hpp"
+#include "hud.hpp"
 #include "rays.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -11,7 +12,7 @@
 
 namespace {
 // Places in the original
-constexpr u32 PANEL_TABLE = 0x7584a0, PANEL_SIZE = 0x2338, NEW = 0x6fa7e6, MAKE_PANEL = 0x6e16e0, SHOW_PANEL = 0x40bc70, SOUND = 0x40a140;
+constexpr u32 HUD_TABLE = 0x753f50, PANEL_TABLE = 0x7584a0, PANEL_SIZE = 0x2338, NEW = 0x6fa7e6, MAKE_PANEL = 0x6e16e0, SHOW_PANEL = 0x40bc70, SOUND = 0x40a140;
 constexpr u32 MAKE_BUTTON = 0x41c0f0, MAKE_BOX = 0x41ca30, BOX_TABLE = 0x758258, LOAD = 0x40b930, LIST_ADD = 0x671c00, ON = 0x41ab20;
 constexpr u32 STRING = 0x5e5a90, STRING_END = 0x5e5c20, STRING_SET = 0x5e5c50, STRING_WORDS = 0x5e5670, MEASURE = 0x414e90, DESCRIBE = 0x6df390, DEFAULTS = 0x6e0470, CANCEL = 0x6ddb80;
 constexpr u32 BUTTON_SIZE = 0x1c4, BOX_SIZE = 0x2b4, BUTTON_TEXT = 0x16c, BOX_STATE = 0x1c8, FLAGS = 0x44, SHOWN = 2, ENABLED = 8, DOWN = 0x4c, DESCRIPTION = 0x14c, DEFAULT_BUTTON = 0x1f88, CANCEL_BUTTON = 0x214c;
@@ -195,6 +196,8 @@ void panel_loaded(Guest &g) {
         if (*at<u32>(panel) == PANEL_TABLE && !rows.panel) add_rows(panel);
         if (*at<u32>(panel) == GRAPHICS_TABLE && !shape.panel) add_shape(panel);
         const u32 file = *at<u32>(panel + 0x2c);
+        if (*at<u32>(panel) == HUD_TABLE) hud_loaded(panel);
+        if (*at<u32>(panel) == 0x756dc8 || *at<u32>(panel) == 0x755c60) hud_message(panel, *at<u32>(panel) == 0x756dc8);
         call_method(guest_function(0x409b80), file);
         if (file) method(file, 0, 1u);
         *at<u32>(panel + 0x2c) = 0; *at<u32>(panel + FLAGS) &= ~2u;

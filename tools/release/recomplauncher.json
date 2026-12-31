@@ -190,6 +190,24 @@
       "defaults": { "KOTOR Reforged/Interface": "75" }
     },
     {
+      "id": "hud",
+      "label": "Interface During Play",
+      "group": "Video",
+      "in": "reforged",
+      "help": "Map, portraits and actions in the style of KOTOR Reforged, or as in the original game.",
+      "choices": [
+        {
+          "label": "New",
+          "set": { "KOTOR Reforged/Hud": "1" }
+        },
+        {
+          "label": "Original",
+          "set": { "KOTOR Reforged/Hud": "0" }
+        }
+      ],
+      "defaults": { "KOTOR Reforged/Hud": "1" }
+    },
+    {
       "id": "ray_tracing",
       "label": "Ray Tracing",
       "group": "Video",
