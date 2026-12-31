@@ -628,7 +628,7 @@ void make_rows() {
         rows.push_back(choice(say("Risoluzione", "Resolution"), say("Oltre quella dello schermo: più pulita, ma più pesante", "Higher than the desktop: cleaner, but slower"), o, s.size, [&s](int i) { s.size = i; }));
         rows.push_back(yes_no(say("Schermo intero", "Full screen"), "", s.full));
         rows.push_back(yes_no(say("Nuova interfaccia durante il gioco", "New interface during play"), say("Mappa, ritratti e azioni con la grafica di KOTOR Reforged. No: quella originale", "Map, portraits and actions in the style of KOTOR Reforged. No: the original one"), s.hud));
-        rows.push_back(yes_no(say("Nuovi menu", "New menus"), say("Inventario, mappa, opzioni e gli altri con la grafica di KOTOR Reforged. No: quelli originali", "Inventory, map, options and the others in the style of KOTOR Reforged. No: the original ones"), s.menus));
+        rows.push_back(yes_no(say("Nuovi menu", "New menus"), say("Inventario, mappa, opzioni e tutti gli altri. No: quelli originali", "Inventory, map, options and all the others. No: the original ones"), s.menus));
         rows.push_back(number(say("Grandezza di scritte e icone", "Text and icon size"), say("100%: come nel gioco originale a 800x600", "100%: same as the original game at 800x600"), s.interface_size, 25, 100, 5, "%"));
         rows.push_back(choice("Ray tracing", say("Serve una GeForce RTX, Radeon RX 6000, Arc o più recente", "Needs a GeForce RTX, Radeon RX 6000, Arc or newer"),
                               {say("No", "Off"), say("Basso", "Low"), say("Medio", "Medium"), say("Alto", "High")}, s.rays, [&s](int i) { s.rays = i; }));
