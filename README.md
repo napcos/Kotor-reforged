@@ -132,7 +132,7 @@ The launcher has them all. It writes those of the original game in `swkotor.ini`
 | `[Controller]` | `Enabled`, `Prompts` (the buttons on the screen, while the controller is in use), `Labels` (`Auto`, `Xbox`, `PlayStation`, `Steam`), `DeadZone` and `Sensitivity` in percent, `InvertX`, `InvertY`, `SwapSticks`, and a command for each button, alone or with the left shoulder (`LB+A=Inventory`) |
 | `Interface=75` | Size of text and icons during play, from 25 to 100. 100 is as large as in the original game at 800x600 |
 | `Hud=1` | The interface during play: 1 for the one of KOTOR Reforged, 0 for the original one |
-| `Menus=1` | The menus: 1 for the ones of KOTOR Reforged, 0 for the original ones |
+| `Menus=1` | Menus, main menu, conversations, notices and portraits: 1 for the ones of KOTOR Reforged, 0 for the original ones |
 | `SceneShadows=2`, `AmbientOcclusion=2` | [Shadows and ambient occlusion](#shadows-and-ambient-occlusion): 0 off, 1 low, 2 medium, 3 high |
 | `RayTracing=0` | [Ray tracing](#ray-tracing): 0 off, 1 low, 2 medium, 3 high |
 | `RayShadows`, `RayReflections`, `RayLight` | Its parts, 1 or 0 |
@@ -242,6 +242,7 @@ cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
 - `runtime/gl_vulkan.cpp` keeps the OpenGL state that the game asks for, `runtime/shaders.cpp` makes shaders from it, and `runtime/vulkan.cpp` talks to the graphics card.
 - `runtime/rays.cpp` is the ray tracing. The solid part of the scene is drawn as always, while each piece is also kept with its place in the world, skinned as the vertex program of the game would. Then compute shaders (`runtime/rays_shaders.hpp`) send rays from every pixel, average the result over time and nearby pixels, and correct the picture before the game draws glass, smoke and interface.
 - `runtime/shade.cpp` makes shadows and ambient occlusion without rays. It draws the same pieces again from the camera, for how far they are and where they face, and each character from the side of its light; then the picture is multiplied by what is left of the light. A second map from the light, with the first wall or floor behind the character, keeps the shadow from going through them.
+- `runtime/menus.cpp` changes the panels of the game when it starts. `title.cpp` is the live scene of the main menu, `talk.cpp` the box of the conversations, `portraits.cpp` draws the portraits from the models of the characters, once, on the processor. All of it is made on the computer of the player, from the player's files.
 - `runtime/menu.cpp` adds our rows to the advanced graphics options of the game.
 - `runtime/launcher.cpp` is the launcher, `runtime/pad.cpp` the controllers, `runtime/reverb.hpp` the echo of rooms.
 - `runtime/display.cpp` holds the changes for modern screens, `runtime/fixes.cpp` the fixes for bugs of the original game.

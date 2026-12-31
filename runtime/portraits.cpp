@@ -161,9 +161,9 @@ bool load(const std::string &name, const Place &from, Body &out) {
 }
 
 // ---- Drawing
-struct Eye { V from, right, up, ahead; float scale; bool far; };       // far: without perspective, for the shadow
+struct Eye { V from, right, up, ahead; float scale; bool flat; };       // flat: without perspective, for the shadow
 V seen(const Eye &e, V p, int size) {           // x and y in pixels from the lower left corner, z how far
-    const V d = p - e.from; const float z = dot(d, e.ahead), k = e.scale / (e.far ? 1 : z) * float(size) / 2;
+    const V d = p - e.from; const float z = dot(d, e.ahead), k = e.scale / (e.flat ? 1 : z) * float(size) / 2;
     return {float(size) / 2 + dot(d, e.right) * k, float(size) / 2 + dot(d, e.up) * k, z};
 }
 template <class F> void triangles(const Body &b, const Eye &e, int size, std::vector<float> &depth, F &&draw) {
@@ -173,9 +173,9 @@ template <class F> void triangles(const Body &b, const Eye &e, int size, std::ve
         for (const Corner &c : p.corners) on.push_back(seen(e, c.at, size));
         for (const auto &f : p.faces) {
             const V &a = on[f[0]], &q = on[f[1]], &r = on[f[2]];
-            if (!e.far && (a.z < 0.05f || q.z < 0.05f || r.z < 0.05f)) continue;
+            if (!e.flat && (a.z < 0.05f || q.z < 0.05f || r.z < 0.05f)) continue;
             const float area = (q.x - a.x) * (r.y - a.y) - (q.y - a.y) * (r.x - a.x);
-            if (std::abs(area) < 1e-6f || (!e.far && area < 0)) continue;             // seen from behind
+            if (std::abs(area) < 1e-6f || (!e.flat && area < 0)) continue;             // seen from behind
             const int x0 = std::max(int(std::min({a.x, q.x, r.x}) - 0.5f), 0), x1 = std::min(int(std::max({a.x, q.x, r.x}) + 0.5f), size - 1), y0 = std::max(int(std::min({a.y, q.y, r.y}) - 0.5f), 0), y1 = std::min(int(std::max({a.y, q.y, r.y}) + 0.5f), size - 1);
             for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
                 const float px = float(x) + 0.5f, py = float(y) + 0.5f;
@@ -183,14 +183,14 @@ template <class F> void triangles(const Body &b, const Eye &e, int size, std::ve
                 k[2] = 1 - k[0] - k[1];
                 if (k[0] < -1e-5f || k[1] < -1e-5f || k[2] < -1e-5f) continue;
                 float z = k[0] * a.z + k[1] * q.z + k[2] * r.z;
-                if (!e.far) { z = 1 / (k[0] / a.z + k[1] / q.z + k[2] / r.z); k[0] *= z / a.z; k[1] *= z / q.z; k[2] *= z / r.z; }
+                if (!e.flat) { z = 1 / (k[0] / a.z + k[1] / q.z + k[2] / r.z); k[0] *= z / a.z; k[1] *= z / q.z; k[2] *= z / r.z; }
                 float &d = depth[size_t(y) * size + x];
                 if (z < d && draw(p, f, k, x, y)) d = z;
             }
         }
     }
 }
-Eye eye(V from, V to, float scale, bool far) { Eye e{from, {}, {}, unit(to - from), scale, far}; e.right = unit(cross(e.ahead, {0, 0, 1})); e.up = cross(e.right, e.ahead); return e; }
+Eye eye(V from, V to, float scale, bool flat) { Eye e{from, {}, {}, unit(to - from), scale, flat}; e.right = unit(cross(e.ahead, {0, 0, 1})); e.up = cross(e.right, e.ahead); return e; }
 V linear(V c) { return {std::pow(c.x, 2.2f), std::pow(c.y, 2.2f), std::pow(c.z, 2.2f)}; }
 
 // What is around, in what shines: light above, a bright window on a side

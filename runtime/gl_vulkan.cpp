@@ -1687,8 +1687,8 @@ void play_show() {              // on the whole screen, dark and not sharp
     };
     x.s.on.d2[0] = true;
     for (int i = 0; i < 20; i++) {          // the mean of twenty copies around their place
-        const float a = float(i) * 2.399963f, far = std::sqrt(float(i) / 20) * 0.007f;
-        sheet(std::cos(a) * far * high / float(t.game_width), std::sin(a) * far, {1, 1, 1, 1 / float(i + 1)});
+        const float a = float(i) * 2.399963f, away = std::sqrt(float(i) / 20) * 0.007f;
+        sheet(std::cos(a) * away * high / float(t.game_width), std::sin(a) * away, {1, 1, 1, 1 / float(i + 1)});
     }
     x.s.on.d2[0] = false; x.changed = true;
     sheet(0, 0, {0.012f, 0.022f, 0.040f, 0.55f});
