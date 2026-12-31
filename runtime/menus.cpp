@@ -4,6 +4,7 @@
 // panels that a player has in "override" win over ours.
 // The frames behind groups of controls are more labels, added to the files; we make them when a panel is loaded.
 #include "menus.hpp"
+#include "title.hpp"
 #include "display.hpp"
 #include "gff.hpp"
 #include "launcher.hpp"
@@ -242,7 +243,19 @@ void options_menu(Panel &p) {
     p.frame({x, TOP, rest, TALL}); p.list("LB_DESC", Box{x, TOP, rest, TALL}.in(16), 0, TEXT, TOP_LEFT);
     p.button("BTN_EXIT", p.action(0));
 }
-const std::map<std::string, void (*)(Panel &)> own = {{"top", tabs}, {"inventory", inventory}, {"equip", equipment}, {"character", character}, {"abilities", abilities}, {"messages", messages}, {"journal", journal}, {"map", map}, {"optionsingame", options_menu}};
+// A box of glass on the left; what is behind is the scene in title.cpp
+void main_menu(Panel &p) {
+    const int w = 300, x = std::max(p.space.width / 16, 40), tall = 442, y = (p.space.height - tall) / 2, right = p.space.width - std::max(p.space.width / 24, 24);
+    static const char *const all[] = {"BTN_NEWGAME", "BTN_LOADGAME", "BTN_MOVIES", "BTN_OPTIONS", "BTN_EXIT"};
+    p.place("LBL_3DVIEW", {0, 0, p.space.width, p.space.height});
+    p.frame({x, y, w, tall}, "g");
+    p.place("LBL_GAMELOGO", {x + 14, y - 40, 272, 272}); p.hide("LBL_MENUBG");
+    for (int i = 0; i < 5; i++) p.button(all[i], {x + 26, y + 178 + 50 * i, w - 52, 40});
+    p.button("BTN_WARP", {x + 26, y + tall + 12, w - 52, 32});
+    p.place("LBL_LUCAS", {right - 44, p.space.height - 64, 44, 44}); p.place("LBL_BW", {right - 44 - 108, p.space.height - 54, 96, 24});
+    p.words("LBL_NEWCONTENT", {x + w + GAP, p.space.height - 64, 300, 44}, SMALL, LEFT, SOFT);
+}
+const std::map<std::string, void (*)(Panel &)> own = {{"mainmenu", main_menu}, {"top", tabs}, {"inventory", inventory}, {"equip", equipment}, {"character", character}, {"abilities", abilities}, {"messages", messages}, {"journal", journal}, {"map", map}, {"optionsingame", options_menu}};
 
 // All the others keep their places: only the colours of the words change
 void recolor(Struct &s) {
@@ -264,7 +277,7 @@ void recolor(Struct &s) {
 // The other panels as large as a menu keep their places. The picture behind them has frames and lines of the original: ours
 // is a plain sheet around the controls, and the buttons and lists that had their frame only in that picture get their own
 bool same(const std::string &n, std::initializer_list<const char *> list) { return std::any_of(list.begin(), list.end(), [&](const char *s) { return n == s; }); }
-bool special(const std::string &n) { return n.rfind("mainmenu", 0) == 0 || n.rfind("pazaak", 0) == 0 || same(n, {"computer", "computercamera", "galaxymap", "loadscreen", "startscreen", "splashscreen", "ntscpat", "credits", "fade", "titlemovie", "dialog", "areatransition", "debug", "barkbubble"}); }
+bool special(const std::string &n) { return n.rfind("pazaak", 0) == 0 || same(n, {"computer", "computercamera", "galaxymap", "loadscreen", "startscreen", "splashscreen", "ntscpat", "credits", "fade", "titlemovie", "dialog", "areatransition", "debug", "barkbubble"}); }
 void plain(Struct &top, const std::string &name) {
     gff::Field *f = top.find("CONTROLS"); Struct *e = top.part("EXTENT");
     if (!f || !e) return;
@@ -308,7 +321,7 @@ void make_panels(const std::string &folder) {
         Struct top;
         if (!gff::read(bytes, top) || !top.find("CONTROLS")) continue;
         recolor(top);
-        if (const auto i = own.find(name); i != own.end()) { Panel p(top); i->second(p); }
+        if (const auto i = own.find(name.rfind("mainmenu", 0) == 0 ? "mainmenu" : name); i != own.end()) { Panel p(top); i->second(p); }
         else if (!special(name)) plain(top, name);
         for (const Struct &c : top.find("CONTROLS")->list) if (c.text("TAG").rfind("RF_", 0) == 0) frame_counts[name]++;
         const std::string out = gff::write("GUI ", top);
@@ -397,7 +410,7 @@ void menus_loaded(u32 panel, const char *name) {
 
 namespace {
 void go_back(Guest &g, u32 words) { g.eip = *at<u32>(g.esp); g.esp += 4 + 4 * words; }
-constexpr u32 TABS = 0x750148;
+constexpr u32 TABS = 0x750148, MAIN_MENU = 0x752f70;
 // Where a panel is on the screen: as its file says, in the middle, or as in a menu of 640x480 in the middle. Our tabs: in a menu of ours
 void panel_place(Guest &g) {
     const u32 p = g.ecx;
@@ -419,6 +432,7 @@ void panel_place(Guest &g) {
 // Draws a panel: what is behind, our frames, and its controls
 void panel_draw(Guest &g) {
     const u32 p = g.ecx, how = at<u32>(g.esp)[1];
+    if (*at<u32>(p) == MAIN_MENU) title_frame();
     const Extent &e = *at<Extent>(p + 4);
     const u32 screen = *at<u32>(p + 0x18);
     if (*at<u32>(p + 0x44) & 0x80 && e.left >= 0 && e.top >= 0 && e.height > 0 && e.width > 0 && e.left + e.width <= *at<short>(screen + 0x6c) && e.top + e.height <= *at<short>(screen + 0x6e)) {
@@ -432,8 +446,10 @@ void panel_draw(Guest &g) {
             auto draw = [&](u32 c) { call_method(at<u32>(*at<u32>(c))[0x38 / 4], c, how); };
             const u32 back = *at<u32>(p + 0x5c);
             call_method(at<u32>(*at<u32>(back))[0xc / 4], back, how);
+            const u32 scene = *at<u32>(p) == MAIN_MENU ? p + 0x360 : 0;         // behind our frames
+            if (scene) draw(scene);
             if (const auto f = frames_of.find(p); f != frames_of.end()) for (u32 c : f->second) draw(c);
-            for (i32 i = 0; i < i32(count); i++) { const u32 c = at<u32>(*at<u32>(p + 0x20))[i]; if (c && *at<u32>(c + 0x44) & 2) draw(c); }
+            for (i32 i = 0; i < i32(count); i++) { const u32 c = at<u32>(*at<u32>(p + 0x20))[i]; if (c && c != scene && *at<u32>(c + 0x44) & 2) draw(c); }
             call(guest_function(0x459580));
         }
         call(guest_function(0x4592b0));
