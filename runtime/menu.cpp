@@ -60,7 +60,7 @@ void enable(u32 part, bool yes) { if (((*at<u32>(part + FLAGS) & ENABLED) != 0) 
 void refresh() {
     const RaySettings &s = ray_settings();
     const bool can = rays_possible(), on = can && s.quality;
-    const char *const names[] = {"No", say("Basso", "Low"), say("Medio", "Medium"), say("Alto", "High")};
+    const char *const names[] = {say("No", "Off"), say("Basso", "Low"), say("Medio", "Medium"), say("Alto", "High")};
     write(rows.part[QUALITY], std::string("Ray tracing: ") + names[can ? s.quality : 0]);
     auto shown = [](u32 part, bool yes) { u32 &f = *at<u32>(part + FLAGS); f = yes ? f | SHOWN : f & ~SHOWN; };
     shown(rows.part[LESS], can && s.quality > 0); shown(rows.part[MORE], can && s.quality < 3);

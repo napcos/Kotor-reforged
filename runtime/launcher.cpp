@@ -376,14 +376,14 @@ void make_rows() {
         rows.push_back(yes_no(say("Schermo intero", "Full screen"), "", s.full));
         rows.push_back(number(say("Grandezza di scritte e icone", "Text and icon size"), say("100%: come nel gioco originale a 800x600", "100%: same as the original game at 800x600"), s.interface_size, 25, 100, 5, "%"));
         rows.push_back(choice("Ray tracing", say("Serve una GeForce RTX, Radeon RX 6000, Arc o più recente", "Needs a GeForce RTX, Radeon RX 6000, Arc or newer"),
-                              {"No", say("Basso", "Low"), say("Medio", "Medium"), say("Alto", "High")}, s.rays, [&s](int i) { s.rays = i; }));
+                              {say("No", "Off"), say("Basso", "Low"), say("Medio", "Medium"), say("Alto", "High")}, s.rays, [&s](int i) { s.rays = i; }));
         if (s.rays) {
             rows.push_back(yes_no(say("Ombre in ray tracing", "Ray traced shadows"), say("Ogni cosa fa ombra, più sfumata lontano da chi la fa", "Everything casts a shadow, softer far from what casts it"), s.ray_shadows));
             rows.push_back(yes_no(say("Riflessi in ray tracing", "Ray traced reflections"), say("Pavimenti e metalli riflettono quello che c'è davvero intorno", "Floors and metal mirror what is really around them"), s.ray_mirrors));
             rows.push_back(yes_no(say("Luce indiretta in ray tracing", "Ray traced indirect light"), say("La luce rimbalza su pareti e oggetti, e gli angoli sono più scuri", "Light bounces off walls and objects, and corners are darker"), s.ray_light));
         }
-        rows.push_back(one_of("Antialiasing", say("Toglie le scalette dai bordi", "Smooths jagged edges"), {{0, "No"}, {2, "2x"}, {4, "4x"}, {8, "8x"}}, s.smooth));
-        rows.push_back(one_of(say("Filtro anisotropico", "Anisotropic filtering"), say("Pavimenti e pareti nitidi anche in lontananza", "Keeps distant floors and walls sharp"), {{1, "No"}, {2, "2x"}, {4, "4x"}, {8, "8x"}, {16, "16x"}}, s.aniso));
+        rows.push_back(one_of("Antialiasing", say("Toglie le scalette dai bordi", "Smooths jagged edges"), {{0, say("No", "Off")}, {2, "2x"}, {4, "4x"}, {8, "8x"}}, s.smooth));
+        rows.push_back(one_of(say("Filtro anisotropico", "Anisotropic filtering"), say("Pavimenti e pareti nitidi anche in lontananza", "Keeps distant floors and walls sharp"), {{1, say("No", "Off")}, {2, "2x"}, {4, "4x"}, {8, "8x"}, {16, "16x"}}, s.aniso));
         rows.push_back(yes_no("V-Sync", say("Evita le immagini spezzate", "Prevents screen tearing"), s.vsync));
         rows.push_back(yes_no(say("Effetti speciali", "Frame buffer effects"), say("Bagliori e distorsioni", "Glow and distortions"), s.effects));
         rows.push_back(yes_no(say("Ombre", "Shadows"), "", s.shadows));
