@@ -118,7 +118,7 @@ static void pretend_start() {
 static void pretend() {
     static std::string line;
     if (!orders) return;
-    clearerr(orders);
+    clearerr(orders); fseek(orders, 0, SEEK_CUR);          // else Windows does not see what was added
     for (int c; (c = fgetc(orders)) != EOF;) {
         if (c != '\n') { line += char(c); continue; }
         char name[16]; float v;
