@@ -701,10 +701,10 @@ static bool scene_piece(Context &x, const Shaders &h, const Target &t, RayPiece 
             p.lit = true;
             if (o.position[3]) { const float at[3] = {o.position[0] / o.position[3], o.position[1] / o.position[3], o.position[2] / o.position[3]}; camera_to_world(turn, at, 1, n.at); }
             else { float d[3]; camera_to_world(turn, o.position, 0, d); for (int k = 0; k < 3; k++) n.at[k] = turn[k * 4 + 3] + d[k] * 1000; }
-            float far = 0;
-            for (int k = 0; k < 3; k++) { n.colour[k] = o.diffuse[k]; n.attenuation[k] = o.attenuation[k]; far += (n.at[k] - p.place[k * 4 + 3]) * (n.at[k] - p.place[k * 4 + 3]); }
-            far = std::sqrt(far);
-            n.size = far > 60 ? far * 0.012f : 0.1f;
+            float away = 0;
+            for (int k = 0; k < 3; k++) { n.colour[k] = o.diffuse[k]; n.attenuation[k] = o.attenuation[k]; away += (n.at[k] - p.place[k * 4 + 3]) * (n.at[k] - p.place[k * 4 + 3]); }
+            away = std::sqrt(away);
+            n.size = away > 60 ? away * 0.012f : 0.1f;
             if (std::max({n.colour[0], n.colour[1], n.colour[2]}) > 0.01f) rays_light(n, p.ambient);
         }
         if (l.model[0] + l.model[1] + l.model[2] > 0.02f) p.lit = true;
