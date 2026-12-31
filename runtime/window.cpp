@@ -446,7 +446,7 @@ static u32 win_SwapBuffers(u32 dc) {
     if (logging) {
         static u32 frames, from, before;
         const u32 now = SDL_GetTicks();
-        if (before && now - before >= 200) note("a wait of %u ms", now - before);      // loading, or a jerk
+        if (before && now - before >= 500) note("a wait of %u ms", now - before);      // loading, or a jerk
         before = now;
         if (u32 t = now; ++frames, t - from >= 10000) { if (from) note("%.1f frames a second", frames * 1000.0 / (t - from)); frames = 0; from = t; }
     }

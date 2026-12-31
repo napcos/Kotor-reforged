@@ -32,7 +32,11 @@ static LRESULT CALLBACK procedure(HWND h, UINT m, WPARAM w, LPARAM l) {
             UpdateWindow(h); SetForegroundWindow(h); SetTimer(h, 1, LONGEST, nullptr);
             return 0;
         }
-        case LOWER: case WM_TIMER: KillTimer(h, 1); up = false; ShowWindow(h, SW_HIDE); return 0;
+        case LOWER: case WM_TIMER: 
+            KillTimer(h, 1); up = false;
+            // ShowWindow would give the front to whoever is next
+            SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+            return 0;
         case WM_SETCURSOR: SetCursor(nullptr); return 1;
         case WM_CLOSE: return 0;
     }
