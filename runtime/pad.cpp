@@ -3,6 +3,7 @@
 // In menus and dialogues, buttons are arrows, Enter and Escape, and the right stick moves the pointer.
 #include "guest.hpp"
 #include "launcher.hpp"
+#include "navigate.hpp"
 #include "pad.hpp"
 #include "settings.hpp"
 #include "window.hpp"
@@ -196,6 +197,7 @@ static void release(int b) {
     else if (what >= MOUSE) input_button(what - MOUSE, false); else input_key(what, false);
 }
 
+static u32 menu_command;                // the last arrow or A, for the box of a name, where the game takes neither
 static bool in_use;                     // rather than the keyboard and the mouse
 void pad_put_down() { in_use = false; }
 const PadSettings &pad_settings() {
@@ -234,7 +236,7 @@ void pad_poll(bool active) {
             else if (b == PAD_B) press(b, SDL_SCANCODE_ESCAPE);
             else if (b == PAD_A || b == PAD_X || b == PAD_RT || b == PAD_RB) press(b, COMMAND + 217);
         } else switch (b) {
-            case PAD_A: press(b, SDL_SCANCODE_RETURN); break;
+            case PAD_A: press(b, SDL_SCANCODE_RETURN); menu_command = COMMAND_ACCEPT; break;
             case PAD_B: case PAD_START: press(b, SDL_SCANCODE_ESCAPE); break;
             case PAD_LB: press(b, COMMAND + 243); break;
             case PAD_RB: press(b, COMMAND + 244); break;
@@ -256,7 +258,7 @@ void pad_poll(bool active) {
     }
     if (wanted != arrow) {
         if (arrow) input_key(arrow, false);
-        if (wanted) { input_park(); input_key(wanted, true); }
+        if (wanted) { input_park(); input_key(wanted, true); menu_command = wanted == SDL_SCANCODE_UP ? COMMAND_UP : wanted == SDL_SCANCODE_DOWN ? COMMAND_DOWN : wanted == SDL_SCANCODE_LEFT ? COMMAND_LEFT : COMMAND_RIGHT; }
         arrow = wanted; again = time + 400;
     } else if (arrow && i32(time - again) >= 0) { input_key(arrow, false); input_key(arrow, true); again = time + 110; }
 
@@ -305,6 +307,8 @@ static void get_events(Guest &g) {
     const u32 *a = at<u32>(g.esp), back = a[0], list = a[1], count = a[2], where = a[3], self = inner(g.ecx);
     const u32 sp = g.esp;
     call_method(guest_function(0x5e24e0), self, list, count, where);
+    if (where == IN_MENU || where == IN_DIALOG) { navigate_after(); if (menu_command) navigate_typing(menu_command); }
+    menu_command = 0;
     context = where < IN_NOTHING ? PadContext(where) : IN_NOTHING; asked = SDL_GetTicks();
     for (auto [id, begun] : commands) {
         if (!id || where >= IN_NOTHING || u32(id) >= at<u32>(self + 0x12c)[0] || !u32(call_method(guest_function(0x5e0d80), self, u32(id), where))) continue;
@@ -315,6 +319,16 @@ static void get_events(Guest &g) {
         ++*at<u32>(count); ++*at<u32>(self + 0x150);
     }
     commands.clear();
+    if (where == IN_MENU || where == IN_DIALOG) {
+        const u32 *l = at<u32>(list), *known = at<u32>(at<u32>(self + 0x128)[0]);
+        for (u32 i = 0; i < l[1]; i++) {
+            u32 *e = at<u32>(l[0] + 16 * i);
+            const u32 *id = std::find(known + COMMAND_ACCEPT, known + COMMAND_ACCEPT_TOO + 1, e[3]);
+            if (!e[0] || id - known > COMMAND_ACCEPT_TOO || id - known == 186) continue;
+            if (navigate_before(u32(id - known))) e[0] = 0;
+            break;
+        }
+    }
     g.eax = list; g.eip = back; g.esp = sp + 16;
 }
 static const Replacement list[] = { {0x5df4d0, "GetAxis", get_axis}, {0x5df6b0, "GetEvents", get_events} };

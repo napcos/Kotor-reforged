@@ -198,16 +198,24 @@ struct Json {
 // ---- Versions such as v0.3 or "0.3 (build 2)"; empty for other names
 std::vector<int> numbers(const std::string &v) {
     std::vector<int> out;
-    size_t i = !v.empty() && v[0] == 'v';
+    size_t i = !v.empty() && (v[0] == 'v' || v[0] == 'V');
+    int before = 0;                                                     // the 2 of 0.5.1 pre2
     while (i < v.size() && std::isdigit(u8(v[i]))) {
         size_t e = i;
         while (e < v.size() && std::isdigit(u8(v[e]))) e++;
         if (e - i > 6) return {};
         out.push_back(std::atoi(v.substr(i, e - i).c_str()));
         i = e + 1;
-        if (e >= v.size() || v[e] != '.') { if (e < v.size() && v[e] != ' ') return {}; break; }
+        if (e >= v.size() || v[e] != '.') {
+            if (e + 4 < v.size() && (v[e] == ' ' || v[e] == '-') && !v.compare(e + 1, 3, "pre")) before = std::atoi(v.c_str() + e + 4);
+            else if (e < v.size() && v[e] != ' ') return {};
+            break;
+        }
     }
-    while (!out.empty() && !out.back()) out.pop_back();
+    if (out.empty()) return out;
+    out.resize(4);
+    out.push_back(before ? 0 : 1);                                      // 0.5.1 is newer than its trials
+    out.push_back(before);
     return out;
 }
 std::string mine() { const char *v = getenv("KOTOR_VERSION"); return v ? v : VERSION; }     // the variable is for tests
