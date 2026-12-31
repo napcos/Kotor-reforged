@@ -1,6 +1,7 @@
 // Movies: the functions of Bink that the game uses, on top of FFmpeg, SDL and our mixer.
 // The game opens a window, then for each frame: decode, copy to a buffer, show the buffer, wait for the next.
 #include "audio.hpp"
+#include "curtain.hpp"
 #include "files.hpp"
 #include "window.hpp"
 #include <SDL.h>
@@ -208,7 +209,7 @@ static void bink_buffer_blit(u32 h, u32, u32) {         // as large as fits, in 
     SDL_Window *window = sdl_window_of(i->second);
     SDL_Surface *to = window ? SDL_GetWindowSurface(window) : nullptr;
     if (!to) { note("cannot show the movie: %s", SDL_GetError()); return; }
-    if (splash_draw(to)) { SDL_UpdateWindowSurface(window); return; }
+    if (splash_draw(to)) { SDL_UpdateWindowSurface(window); curtain_open(window); return; }
     const double scale = std::min(double(to->w) / b.width, double(to->h) / b.height);
     const int w = std::max(1, int(b.width * scale + 0.5)), high = std::max(1, int(b.height * scale + 0.5));
     static std::unique_ptr<SDL_Surface, void (*)(SDL_Surface *)> scaled(nullptr, SDL_FreeSurface);
@@ -222,6 +223,7 @@ static void bink_buffer_blit(u32 h, u32, u32) {         // as large as fits, in 
     SDL_FillRect(to, nullptr, SDL_MapRGB(to->format, 0, 0, 0));
     SDL_BlitSurface(shown, nullptr, to, &place);
     SDL_UpdateWindowSurface(window);
+    curtain_open(window);
     SDL_FreeSurface(from);
 }
 

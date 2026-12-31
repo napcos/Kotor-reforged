@@ -1,4 +1,5 @@
 // user32, gdi32 and imm32 for a program with one or two windows, and DirectInput, on SDL 2.
+#include "curtain.hpp"
 #include "display.hpp"
 #include "pad.hpp"
 #include "window.hpp"
@@ -175,7 +176,7 @@ void input_poll() {
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST && w->active && !focus_lost) focus_lost = SDL_GetTicks() | 1;
             if (e.window.event != SDL_WINDOWEVENT_FOCUS_GAINED) break;
             focus_lost = 0;
-            if (!w->active) { w->active = true; post(main_window, 0x1c, 1); post(main_window, 0x06, 1); post(main_window, 0x07); }
+            if (!w->active) { w->active = true; note("in front again"); post(main_window, 0x1c, 1); post(main_window, 0x06, 1); post(main_window, 0x07); }
             break;
         }
         case SDL_KEYDOWN: case SDL_KEYUP: {
@@ -205,13 +206,14 @@ void input_poll() {
             input_wheel(e.wheel.y);
             break;
     }
+    curtain_poll();
     { Window *w = find(main_window); pad_poll(w && w->active); }
     // The game stops a movie when another program comes to the front, not when it changes between its own windows
     if (focus_lost && SDL_GetTicks() - focus_lost > 250) {
         focus_lost = 0;
         Window *w = find(main_window);
         if (w && w->active && !SDL_GetKeyboardFocus()) {
-            w->active = false;
+            w->active = false; note("another program is in front");
             for (int i = 0; i < 256; i++) if (key_state[i]) { key_state[i] = 0; record(false, u32(i), 0); }
             post(main_window, 0x08); post(main_window, 0x06, 0); post(main_window, 0x1c, 0);
         }
@@ -223,6 +225,11 @@ u32 window_kind = SDL_WINDOW_OPENGL;
 void (*window_swap)(SDL_Window *) = SDL_GL_SwapWindow;
 void (*window_closing)(SDL_Window *) = nullptr;
 static u32 win_RegisterClassA(const u32 *c) { classes[at<char>(c[9])] = c[1]; return 0xc000 + u32(classes.size()); }
+static void show(SDL_Window *s) {
+    { std::lock_guard<std::recursive_mutex> g(lock); for (auto &[h, w] : windows) if (w.shown && w.sdl != s) { curtain_close(w.sdl); break; } }
+    SDL_ShowWindow(s);
+    curtain_front(s);
+}
 static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 style, i32 x, i32 y, i32 w, i32 h, u32 parent, u32 menu, u32 instance, u32 parameter) {
     selftest();
     if (!classes.count(cls)) { note("no window class %s", cls); return 0; }
@@ -256,7 +263,7 @@ static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 s
     u32 bad = send(id, 0x01, 0, create);
     guest_free(create);
     if (bad == 0xffffffff) return 0;
-    if (style & 0x10000000) { { VideoTurn turn; SDL_ShowWindow(n.sdl); } Window *p = find(id); p->shown = p->active = true; send(id, 0x1c, 1, 0); send(id, 0x06, 1, 0); send(id, 0x07, 0, 0); }
+    if (style & 0x10000000) { { VideoTurn turn; show(n.sdl); } Window *p = find(id); p->shown = p->active = true; send(id, 0x1c, 1, 0); send(id, 0x06, 1, 0); send(id, 0x07, 0, 0); }
     return id;
 }
 static u32 win_DestroyWindow(u32 h) {
@@ -266,6 +273,7 @@ static u32 win_DestroyWindow(u32 h) {
     VideoTurn turn;
     std::lock_guard<std::recursive_mutex> g(lock);
     if (window_closing) window_closing(w->sdl);
+    curtain_close(w->sdl);
     SDL_DestroyWindow(w->sdl);
     windows.erase(h);
     queue.erase(std::remove_if(queue.begin(), queue.end(), [&](const Queued &q) { return q.m.window == h; }), queue.end());
@@ -281,7 +289,7 @@ static u32 win_ShowWindow(u32 h, i32 how) {
     if (!w) return 0;
     bool was = w->shown;
     w->shown = how != 0;
-    { VideoTurn turn; if (how) SDL_ShowWindow(w->sdl); else SDL_HideWindow(w->sdl); }
+    { VideoTurn turn; if (how && !was) show(w->sdl); else if (how) SDL_ShowWindow(w->sdl); else SDL_HideWindow(w->sdl); }
     if (how && !was) { w->active = true; send(h, 0x1c, 1, 0); send(h, 0x06, 1, 0); send(h, 0x07, 0, 0); }
     return was;
 }
@@ -347,6 +355,7 @@ static u32 win_PostMessageA(u32 h, u32 m, u32 w, u32 l) { post(h, m, w, l); retu
 static void win_PostQuitMessage(u32 code) { post(0, 0x12, code); }
 static u32 win_MessageBoxA(u32, const char *text, const char *title, u32 type) {
     fprintf(stderr, "kotor: %s: %s\n", title ? title : "", text ? text : "");
+    { VideoTurn turn; curtain_drop(); }
     if (!getenv("KOTOR_QUIET")) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title ? title : "", text ? text : "", nullptr);
     return (type & 15) == 4 || (type & 15) == 3 ? 6 : 1;
 }
@@ -435,10 +444,13 @@ static u32 win_DescribePixelFormat(u32, i32, u32 size, u8 *p) {
 }
 static u32 win_SwapBuffers(u32 dc) {
     if (logging) {
-        static u32 frames, from;
-        if (u32 t = SDL_GetTicks(); ++frames, t - from >= 10000) { if (from) note("%.1f frames a second", frames * 1000.0 / (t - from)); frames = 0; from = t; }
+        static u32 frames, from, before;
+        const u32 now = SDL_GetTicks();
+        if (before && now - before >= 200) note("a wait of %u ms", now - before);      // loading, or a jerk
+        before = now;
+        if (u32 t = now; ++frames, t - from >= 10000) { if (from) note("%.1f frames a second", frames * 1000.0 / (t - from)); frames = 0; from = t; }
     }
-    if (Window *w = find(dc - 1)) window_swap(w->sdl);
+    if (Window *w = find(dc - 1)) { window_swap(w->sdl); if (w->shown) { VideoTurn turn; curtain_open(w->sdl); } }
     return 1;
 }
 static u32 win_SetDeviceGammaRamp(u32, const u16 *ramp) { VideoTurn turn; Window *w = find(main_window); if (w) SDL_SetWindowGammaRamp(w->sdl, ramp, ramp + 256, ramp + 512); return 1; }

@@ -1,4 +1,5 @@
 // Loads the converted program and carries calls and exceptions between it and the runtime.
+#include "curtain.hpp"
 #include "guest.hpp"
 #include <SDL.h>
 #include <algorithm>
@@ -149,6 +150,7 @@ void stop(const char *format, ...) {
     if (!getenv("KOTOR_QUIET") && !isatty(2)) {
         char text[1024];
         va_start(a, format); vsnprintf(text, sizeof text, format, a); va_end(a);
+        curtain_drop();
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "KOTOR Reforged", text, nullptr);
     }
 #endif

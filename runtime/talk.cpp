@@ -25,6 +25,14 @@ void place(u32 control, Extent e, u32 function) {
 void place_panel(u32 p, Extent e) { place(p, e, guest_function(PLACE)); }
 void place_part(u32 c, Extent e) { place(c, e, at<u32>(*at<u32>(c))[1]); }
 int words_height(u32 label) { const u32 t = label + WORDS; return i32(u32(call_method(at<u32>(*at<u32>(t))[2], t))); }
+// Scenes where nobody speaks are lines too, with no words or only spaces
+bool says(u32 label) {
+    if (!words_height(label)) return false;
+    const u32 words = *at<u32>(label + WRITTEN), size = *at<u32>(label + WRITTEN + 4);
+    if (!words) return true;                // height, but not from a string: from the texts of the game by number
+    for (u32 i = 0; i < size; i++) { const u8 c = *at<u8>(words + i); if (!c) break; if (c > ' ' && c != 0xa0) return true; }
+    return false;
+}
 bool shown(u32 c) { return *at<u32>(c + FLAGS) & SHOWN; }
 
 void look(u32 label) {       // white words
@@ -49,12 +57,12 @@ void arrange(u32 p) {
         int tall = 0;
         for (u32 i = 0; i < std::min(*at<u32>(p + COUNT), 20u); i++) tall += std::max(at<Extent>(p + ANSWER + ANSWER_SIZE * i + 4)->height, 0);
         tall = std::clamp(tall, 20, 200);
-        const int said = speech ? std::max(words_height(speech + SAID), 20) : 0, before = said ? PAD_Y + said + GAP : 0;
+        const int said = speech && says(speech + SAID) ? std::max(words_height(speech + SAID), 20) : 0, before = said ? PAD_Y + said + GAP : 0;
         const int top = box(before + tall + 2 * PAD_Y);
         place_part(answers, {PAD_X, before + PAD_Y, inside, tall});
         if (frames.size() > 1) place_part(frames[1], {PAD_X - 10, before + PAD_Y - 6, inside + 20, tall + 12});
         if (speech) { place_panel(speech, {left, top, wide, before}); place_part(speech + SAID, {PAD_X, PAD_Y, inside, said}); }
-    } else if (shown(message)) {
+    } else if (shown(message) && says(message)) {
         const int tall = std::max(words_height(message), 20);
         box(tall + 2 * PAD_Y);
         place_part(message, {PAD_X, PAD_Y, inside, tall});
@@ -77,7 +85,7 @@ bool talk_draw(u32 panel, int &frames) {
     const u32 table = *at<u32>(panel);
     frames = 0;
     if (table == BARS) return *at<u32>(panel + BARS_WHICH) == 3;            // not one of the two bars, but the picture that goes dark
-    if (table == TALK) { talk = panel; arrange(panel); frames = shown(panel + ANSWERS) ? 2 : shown(panel + MESSAGE) ? 1 : 0; }
+    if (table == TALK) { talk = panel; arrange(panel); frames = shown(panel + ANSWERS) ? 2 : shown(panel + MESSAGE) && says(panel + MESSAGE) ? 1 : 0; }
     else if (talk && *at<u32>(talk) == TALK && *at<u32>(talk + SPEECH_PANEL) == panel) arrange(talk);
     return true;
 }
