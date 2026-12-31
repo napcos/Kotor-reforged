@@ -47,7 +47,7 @@ The game is playable. Tested with the GOG 1.03 executable:
 - **Steam Deck**: the AppImage is made for systems like SteamOS, and launcher and game were tried at the 1280x800 of its screen, on a computer. Not yet on a real Steam Deck.
 - **RecompLauncher**: `recomplauncher.json` follows its schema, and its commands were run by hand; not yet from RecompLauncher itself.
 - **Steam and GOG**: the program plays with the files of either. It never reads the original `swkotor.exe`, so the encrypted one of Steam is no obstacle and is left as it is. Only *making* `kotor.img` needs the GOG 1.03 executable, because the encrypted one cannot be converted.
-- **Ray tracing**: seen in seven areas with software Vulkan only, at all its levels and with antialiasing. Not yet on a real graphics card, so its speed is not known.
+- **Ray tracing**: on a real graphics card (a laptop with Linux) it runs at 50 to 60 frames a second at 1920x1080. Tested in about ten areas with software Vulkan, at all its levels and with antialiasing.
 - **Antialiasing**: seen at 4x. 2x follows the same path, but the software Vulkan used for the tests does not have it.
 
 ## Running

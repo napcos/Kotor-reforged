@@ -832,12 +832,21 @@ static VkFormat array_format(const Array &a) {
     default: note("vertex data of type %x", a.type); return VK_FORMAT_R32_SFLOAT;
     }
 }
+// Some characters have parts that glow, drawn with the rest of them: other solid things follow, and the rays have to wait for them.
+// What is really transparent comes later, when the game no longer looks at the stencil of its shadows; without those shadows, the
+// light on it tells the two apart
+static bool scene_shadows;                  // the game has drawn its shadows in this picture
+static bool glow_of_thing(Context &x) {
+    const State &s = x.s;
+    return s.on.blend && s.on.depth && !s.depth.write && s.color.mask[0] && (scene_shadows ? s.on.stencil : s.on.lighting) && main_view(x, *target_now(x));
+}
 // Before anything is drawn. False: not to be drawn, because rays make those shadows
 static bool scene_before(Context &x) {
     if (!rays_waiting()) return true;
     const Part p = part_of(x, *target_now(x));
+    if (p == STENCIL_SHADOW) scene_shadows = true;
     if (p == STENCIL_SHADOW && ray_settings().shadows) return false;
-    if (p == OTHER) scene_done(x);
+    if (p == OTHER && !glow_of_thing(x)) scene_done(x);
     return true;
 }
 static void draw_arrays(Context &x, u32 mode, u32 low_index, u32 high_index, const u32 *index, u32 count) {
@@ -1007,6 +1016,7 @@ static Context &cx() {
 static void swap(SDL_Window *w) {
     TURN;
     for (auto &c : contexts) if (c && c->window == w) scene_done(*c);
+    scene_shadows = false;
     rays_end();
     Target &t = *target_of(w);
     if (int(t.game_width) == display().game_width && int(t.game_height) == display().game_height) menu_zoom = t.zoom;

@@ -261,6 +261,14 @@ void main() {
 
 // Puts the light and the reflections in the picture
 static const char *const rays_finish = R"(
+float turn_to(ivec2 p, ivec2 step_, vec4 s, vec3 normal) {     // how much the normal changes in one pixel, on the side of the same surface
+    float least = 0.5;
+    for (int i = -1; i <= 1; i += 2) {
+        const vec4 t = imageLoad(seen, clamp(p + step_ * i, ivec2(0), f.size - 1));
+        if (t.z == s.z && abs(t.y - s.y) < s.y * 0.02 + 0.02) least = min(least, distance(unpack_normal(t.x), normal));
+    }
+    return least;
+}
 void main() {
     const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p, f.size))) return;
@@ -294,7 +302,9 @@ void main() {
             mirrored = texture(cubes[nonuniformEXT(cube)], to).rgb * s.w;
             if (f.mirrors != 0) {
                 const vec3 place = eye() + through((vec2(p) + 0.5) / vec2(f.size)) * s.y + normal * (0.01 + s.y * 0.0015);
-                const Hit h = look(place, 0.005, to, 200, 0xff, gl_RayFlagsNoneEXT, pixel_at(1) + 0.012, pixel_at(s.y));
+                // On a round thing the pixels nearby look in other directions: each one sees that much more of the pictures
+                const float bend = max(turn_to(p, ivec2(1, 0), s, normal), turn_to(p, ivec2(0, 1), s, normal));
+                const Hit h = look(place, 0.005, to, 200, 0xff, gl_RayFlagsNoneEXT, pixel_at(1) + 0.012 + 2 * bend, pixel_at(s.y));
                 if (h.kind != NONE && !h.behind) {
                     // Lamps and shining clothes were painted for the picture of the game: they keep the most of it
                     const float keep = max(kind == LIT ? 0.8 : 0.5, smoothstep(0.4, 0.75, luminance(c)));
