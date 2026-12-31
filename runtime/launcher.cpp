@@ -677,6 +677,7 @@ void make_rows() {
         const PadLabels labels = p.labels == PAD_AUTO ? pad_type() : PadLabels(p.labels);
         rows.push_back(flag(say("Usa il controller", "Use controller"), "", p.enabled));
         rows.push_back(choice(say("Tipo di controller", "Controller type"), say("Solo per i nomi dei tasti qui sotto", "Only changes the button names below"), {say("Automatico", "Automatic"), "Xbox", "PlayStation", "Steam"}, p.labels, [&p](int i) { p.labels = i; }));
+        rows.push_back(flag(say("Tasti sullo schermo", "Buttons on the screen"), say("Accanto ad azioni e menu, quando giochi con il controller", "Next to actions and menus, while you play with the controller"), p.prompts));
         rows.push_back(number(say("Velocità della visuale", "Camera speed"), "", p.sensitivity, 20, 200, 10, "%"));
         rows.push_back(number(say("Zona morta delle levette", "Stick dead zone"), say("Più alta se il personaggio si muove da solo", "Raise it if the character moves by itself"), p.dead_zone, 0, 60, 1, "%"));
         rows.push_back(flag(say("Inverti la visuale in orizzontale", "Invert camera horizontally"), "", p.invert_x));

@@ -232,12 +232,14 @@ void target_kind(Guest &g) {
 // Draws the target with its actions, only inside the part of the screen that they follow the target in. Ours stay where they are
 void target_draw(Guest &g) {
     const u32 t = g.ecx, how = at<u32>(g.esp)[1];
-    if (*at<u8>(t + 0x1aec) & 1) {
+    if (!(*at<u8>(t + 0x1aec) & 1)) prompts_hud(t - TARGET, {-1, -1, 0, 0});
+    else {
         i32 *room = at<i32>(t + 0x15ac);
         if (hud_on()) {
             room[0] = room[1] = 0; room[2] = display().game_width; room[3] = display().game_height;
             i32 *all = at<i32>(t + 0x15bc); all[0] = all[1] = all[3] = 0; all[2] = display().game_width;
         }
+        prompts_hud(t - TARGET, *at<Extent>(t + 0x15ac));
         call(guest_function(0x4591b0));
         if (u32(call(guest_function(0x4592f0), room[0], room[1], room[2], room[3], 0x78d3d8u, 0u, 0x3f800000u))) {
             for (u32 c : {0x184cu, 0x170cu, 0x15ccu, 0x198cu}) call_method(at<u32>(*at<u32>(t + c))[0x38 / 4], t + c, how);

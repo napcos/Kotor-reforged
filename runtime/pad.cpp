@@ -78,7 +78,7 @@ static const char *const SECTION = "Controller";
 static const char *const label_names[PAD_LABELS] = {"Auto", "Xbox", "PlayStation", "Steam"};
 void PadSettings::read() {
     auto number = [](const char *name, int otherwise, int low, int high) { return std::clamp(setting(OUR_SETTINGS, SECTION, name, otherwise), low, high); };
-    enabled = number("Enabled", enabled, 0, 1); invert_x = number("InvertX", invert_x, 0, 1); invert_y = number("InvertY", invert_y, 0, 1); swap_sticks = number("SwapSticks", swap_sticks, 0, 1);
+    enabled = number("Enabled", enabled, 0, 1); prompts = number("Prompts", prompts, 0, 1); invert_x = number("InvertX", invert_x, 0, 1); invert_y = number("InvertY", invert_y, 0, 1); swap_sticks = number("SwapSticks", swap_sticks, 0, 1);
     dead_zone = number("DeadZone", dead_zone, 0, 60); sensitivity = number("Sensitivity", sensitivity, 20, 200);
     const std::string l = setting(OUR_SETTINGS, SECTION, "Labels");
     for (int i = 0; i < PAD_LABELS; i++) if (!strcasecmp(l.c_str(), label_names[i])) labels = i;
@@ -89,7 +89,7 @@ void PadSettings::read() {
 }
 bool PadSettings::write() const {
     std::vector<std::pair<std::string, std::string>> v = {
-        {"Enabled", std::to_string(enabled)}, {"Labels", label_names[labels]}, {"DeadZone", std::to_string(dead_zone)}, {"Sensitivity", std::to_string(sensitivity)},
+        {"Enabled", std::to_string(enabled)}, {"Prompts", std::to_string(prompts)}, {"Labels", label_names[labels]}, {"DeadZone", std::to_string(dead_zone)}, {"Sensitivity", std::to_string(sensitivity)},
         {"InvertX", std::to_string(invert_x)}, {"InvertY", std::to_string(invert_y)}, {"SwapSticks", std::to_string(swap_sticks)} };
     for (int s = 0; s < 2; s++) for (int b = 0; b < PAD_BUTTONS; b++) if (b != PAD_LB) v.push_back({std::string(s ? "LB+" : "") + pad_button_names[b], pad_actions[actions[s][b]].name});
     return settings_change(OUR_SETTINGS, SECTION, v);
@@ -170,8 +170,7 @@ PadState pad_read() {
 
 // ---- In the game
 // The part of the game that takes commands now, as the game numbers them. While it asks for none (movies, loading) buttons are keys.
-enum Context { GAME, MINIGAME, MENU, DIALOG, FREELOOK, MOVIE, NOTHING };
-static Context context = NOTHING;
+static PadContext context = IN_NOTHING;
 static u32 asked;                       // when the game last asked for commands
 static PadSettings settings;
 static PadState now;
@@ -197,18 +196,32 @@ static void release(int b) {
     else if (what >= MOUSE) input_button(what - MOUSE, false); else input_key(what, false);
 }
 
-void pad_poll(bool active) {
+static bool in_use;                     // rather than the keyboard and the mouse
+void pad_put_down() { in_use = false; }
+const PadSettings &pad_settings() {
     static bool started = false;
     if (!started) { settings.read(); started = true; }
+    return settings;
+}
+PadShown pad_shown() {
+    PadShown s;
+    s.on = pad_settings().enabled && settings.prompts && in_use && open_now; s.second = now.button[PAD_LB]; s.context = context;
+    s.labels = settings.labels == PAD_AUTO ? pad_type() : PadLabels(settings.labels);
+    return s;
+}
+
+void pad_poll(bool active) {
+    pad_settings();
     if (!settings.enabled) return;
     const PadState before = now;
     now = pad_read();
     if (!active || !now.connected) now = PadState{};
     if (settings.swap_sticks) { std::swap(now.left[0], now.right[0]); std::swap(now.left[1], now.right[1]); }
     dead_zone(now.left); dead_zone(now.right);
+    if (std::any_of(now.button, now.button + PAD_BUTTONS, [](bool b) { return b; }) || now.left[0] || now.left[1] || now.right[0] || now.right[1]) in_use = true;
     const u32 time = SDL_GetTicks();
-    if (time - asked > 300) context = NOTHING;
-    const bool second = now.button[PAD_LB], playing = context == GAME || context == FREELOOK;
+    if (time - asked > 300) context = IN_NOTHING;
+    const bool second = now.button[PAD_LB], playing = context == IN_PLAY || context == IN_FREELOOK;
 
     for (int b = 0; b < PAD_BUTTONS; b++) {
         if (!now.button[b]) { if (before.button[b]) release(b); continue; }
@@ -216,7 +229,7 @@ void pad_poll(bool active) {
         if (playing) {
             if (second && (b == PAD_RT || b == PAD_LT)) press(b, MOUSE + (b == PAD_LT));
             else if (b != PAD_LB) press(b, COMMAND + pad_actions[settings.actions[second][b]].id);
-        } else if (context == MINIGAME) {
+        } else if (context == IN_MINIGAME) {
             if (b == PAD_START || b == PAD_BACK) press(b, COMMAND + 253);
             else if (b == PAD_B) press(b, SDL_SCANCODE_ESCAPE);
             else if (b == PAD_A || b == PAD_X || b == PAD_RT || b == PAD_RB) press(b, COMMAND + 217);
@@ -235,7 +248,7 @@ void pad_poll(bool active) {
     // Arrows in menus and dialogues, again and again while held
     static int arrow = 0; static u32 again;
     int wanted = 0;
-    if (!playing && context != MINIGAME) {
+    if (!playing && context != IN_MINIGAME) {
         const float x = now.left[0], y = now.left[1];
         const bool side = std::fabs(x) > std::fabs(y);
         wanted = now.button[PAD_UP] || (!side && y < -0.5f) ? SDL_SCANCODE_UP : now.button[PAD_DOWN] || (!side && y > 0.5f) ? SDL_SCANCODE_DOWN
@@ -251,14 +264,14 @@ void pad_poll(bool active) {
     static u32 last; static float rest[2];
     const float seconds = std::min(time - last, 100u) / 1000.0f;
     last = time;
-    if (context != MINIGAME && (!playing || second || context == FREELOOK)) {
+    if (context != IN_MINIGAME && (!playing || second || context == IN_FREELOOK)) {
         int move[2];
         for (int i = 0; i < 2; i++) {
             float v = now.right[i] * std::fabs(now.right[i]) * 700 * settings.sensitivity / 100 * seconds;
-            if (context == FREELOOK && (i ? settings.invert_y : settings.invert_x)) v = -v;
+            if (context == IN_FREELOOK && (i ? settings.invert_y : settings.invert_x)) v = -v;
             rest[i] += v; move[i] = int(rest[i]); rest[i] -= float(move[i]);
         }
-        if (move[0] || move[1]) input_motion(move[0], move[1], !(context == FREELOOK && !second));
+        if (move[0] || move[1]) input_motion(move[0], move[1], !(context == IN_FREELOOK && !second));
     }
 }
 
@@ -273,7 +286,7 @@ static void get_axis(Guest &g) {
     __asm__ volatile("fstps %0" : "=m"(v) : : "st");
     const bool pointer = now.button[PAD_LB];
     const float turn = pointer ? 0 : now.right[0] * (settings.invert_x ? -1 : 1) * float(settings.sensitivity) / 100;
-    const bool minigame = where == MINIGAME;
+    const bool minigame = where == IN_MINIGAME;
     switch (command) {
         case 0x118: v += now.left[1]; break;             // forward is negative
         case 0x119: v += now.left[0]; break;
@@ -292,9 +305,9 @@ static void get_events(Guest &g) {
     const u32 *a = at<u32>(g.esp), back = a[0], list = a[1], count = a[2], where = a[3], self = inner(g.ecx);
     const u32 sp = g.esp;
     call_method(guest_function(0x5e24e0), self, list, count, where);
-    context = where < NOTHING ? Context(where) : NOTHING; asked = SDL_GetTicks();
+    context = where < IN_NOTHING ? PadContext(where) : IN_NOTHING; asked = SDL_GetTicks();
     for (auto [id, begun] : commands) {
-        if (!id || where >= NOTHING || u32(id) >= at<u32>(self + 0x12c)[0] || !u32(call_method(guest_function(0x5e0d80), self, u32(id), where))) continue;
+        if (!id || where >= IN_NOTHING || u32(id) >= at<u32>(self + 0x12c)[0] || !u32(call_method(guest_function(0x5e0d80), self, u32(id), where))) continue;
         u32 *l = at<u32>(list);
         if (l[1] >= l[2]) call_method(guest_function(0x5e0410), list, l[2] ? l[2] * 2 : 16);
         u32 *e = at<u32>(l[0] + 16 * l[1]++);

@@ -496,6 +496,24 @@
       "defaults": { "Controller/Enabled": "1" }
     },
     {
+      "id": "prompts",
+      "label": "Buttons on the Screen",
+      "group": "Controller",
+      "in": "reforged",
+      "help": "Next to actions and menus, while you play with the controller.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "Controller/Prompts": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "Controller/Prompts": "1" }
+        }
+      ],
+      "defaults": { "Controller/Prompts": "1" }
+    },
+    {
       "id": "sensitivity",
       "label": "Camera Speed (%)",
       "group": "Controller",

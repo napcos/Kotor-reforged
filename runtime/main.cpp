@@ -77,6 +77,7 @@ int main(int argc, char **argv) {
     files_start(folder.c_str(), reforged_places());
     if (!SDL_WasInit(SDL_INIT_VIDEO) && SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) stop("SDL: %s", SDL_GetError());      // how large the screen is decides our pictures
     if (const std::string hud = hud_folder(); !hud.empty()) files_more(hud);
+    if (const std::string prompts = prompts_folder(); !prompts.empty()) files_more(prompts);
     thread_start(0x800000);
     faults_start();
     note("starting at %s", where(entry).c_str());

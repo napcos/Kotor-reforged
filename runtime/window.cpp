@@ -179,6 +179,7 @@ void input_poll() {
             break;
         }
         case SDL_KEYDOWN: case SDL_KEYUP: {
+            pad_put_down();
             input_key(e.key.keysym.scancode, e.type == SDL_KEYDOWN, e.key.repeat, e.key.keysym.mod & KMOD_ALT);
             break;
         }
@@ -190,9 +191,11 @@ void input_poll() {
             break;
         case SDL_MOUSEMOTION:
             mouse_at(e.motion.x, e.motion.y);
+            if (std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 6) pad_put_down();
             input_motion(e.motion.xrel, e.motion.yrel, false);
             break;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
+            pad_put_down();
             int b = e.button.button == SDL_BUTTON_LEFT ? 0 : e.button.button == SDL_BUTTON_RIGHT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : 3;
             mouse_at(e.button.x, e.button.y);
             input_button(b, e.type == SDL_MOUSEBUTTONDOWN);

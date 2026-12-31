@@ -14,7 +14,7 @@ extern const char *const pad_button_names[PAD_BUTTONS];             // in the fi
 const char *pad_label(int button, PadLabels labels);                // as written on the controller
 
 struct PadSettings {
-    bool enabled = true, invert_x = false, invert_y = false, swap_sticks = false;
+    bool enabled = true, prompts = true, invert_x = false, invert_y = false, swap_sticks = false;
     int labels = PAD_AUTO, dead_zone = 15, sensitivity = 100;       // in percent
     int actions[2][PAD_BUTTONS];                                    // places in pad_actions; [1]: while the left shoulder button is held
     PadSettings();                                                  // with the buttons as we suggest them
@@ -29,3 +29,9 @@ PadState pad_read();            // needs that somebody reads the events of SDL
 std::string pad_name();         // "" without a controller
 PadLabels pad_type();           // what the controller connected now is
 void pad_poll(bool active);     // in the game: buttons become commands, keys and mouse; from input_poll
+void pad_put_down();            // the player used the keyboard or the mouse
+// For the buttons shown on the screen (prompts.cpp): what the game does now, and whether the controller is what the player uses
+enum PadContext { IN_PLAY, IN_MINIGAME, IN_MENU, IN_DIALOG, IN_FREELOOK, IN_MOVIE, IN_NOTHING };
+struct PadShown { bool on = false, second = false; PadContext context = IN_NOTHING; PadLabels labels = PAD_XBOX; };
+PadShown pad_shown();
+const PadSettings &pad_settings();      // of the game

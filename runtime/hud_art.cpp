@@ -1,6 +1,9 @@
 // The pictures of our interface. Each is made of a few shapes, computed for the size it has on this screen, so it is sharp
 // at every resolution. The game reads them as if they were in its `override` folder.
 #include "hud.hpp"
+#include "menu.hpp"
+#include "pad.hpp"
+#include <map>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -242,4 +245,110 @@ void hud_draw(const std::string &folder, float s) {
     { Picture p(64, 64, 2); p.shape(RED, [](Point q) { q = {32 - std::fabs(q.x - 32), 32 - std::fabs(q.y - 32)}; return std::min(line(q, {20, 20}, {20, 9}, 1.5f), line(q, {20, 20}, {9, 20}, 1.5f)); }); p.save(folder, "combatreticle", true); }
     draw_font(folder, "rfh_font", font_title, 17, s);
     draw_font(folder, "rfh_small", font_title, 14, s);
+}
+
+// ---- The buttons of a controller, and words next to them
+static std::map<std::string, PromptSize> sizes_made;
+PromptSize prompt_size(const std::string &name) { const auto i = sizes_made.find(name); return i == sizes_made.end() ? PromptSize{0, 0} : i->second; }
+
+struct Letters {
+    stbtt_fontinfo font; bool good;
+    Letters() : good(stbtt_InitFont(&font, font_title, 0)) {}
+    static u32 next(const char *&s) { const u8 c = u8(*s++); return c < 0x80 ? c : (c & 31u) << 6 | (u8(*s++) & 63u); }      // Latin letters, in UTF-8
+    float width(const char *s, float height) const {
+        const float k = stbtt_ScaleForMappingEmToPixels(&font, height);
+        float w = 0;
+        while (*s) { int a, b; stbtt_GetCodepointHMetrics(&font, int(next(s)), &a, &b); w += float(a) * k; }
+        return w;
+    }
+    // From x, with the capitals about the line y
+    void write(Picture &p, const char *s, float x, float y, float height, Color c) const {
+        const float k = stbtt_ScaleForMappingEmToPixels(&font, height * p.scale);
+        int x0, y0, x1, y1;
+        stbtt_GetCodepointBox(&font, 'H', &x0, &y0, &x1, &y1);
+        const int base = int(std::lround(y * p.scale + float(y1) * k / 2));
+        float at_x = x * p.scale;
+        while (*s) {
+            const int code = int(next(s));
+            int a, b; stbtt_GetCodepointHMetrics(&font, code, &a, &b);
+            const float part = at_x - std::floor(at_x);
+            stbtt_GetCodepointBitmapBoxSubpixel(&font, code, k, k, part, 0, &x0, &y0, &x1, &y1);
+            const int w = x1 - x0, h = y1 - y0;
+            if (w > 0 && h > 0) {
+                std::vector<u8> bits(size_t(w) * h);
+                stbtt_MakeCodepointBitmapSubpixel(&font, bits.data(), w, h, w, k, k, part, 0, code);
+                for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+                    const int px = int(std::floor(at_x)) + x0 + i, py = base + y0 + j;
+                    if (px < 0 || py < 0 || px >= p.w || py >= p.h) continue;
+                    float *o = &p.c[(size_t(py) * p.w + px) * 4];
+                    const float cover = float(bits[size_t(j) * w + i]) / 255, rgb[4] = {c.r, c.g, c.b, 1};
+                    for (int n = 0; n < 4; n++) o[n] = o[n] * (1 - cover) + rgb[n] * cover;
+                }
+            }
+            at_x += float(a) * k;
+        }
+    }
+};
+
+void prompts_draw(const std::string &folder, float s) {
+    const Letters letters;
+    if (!letters.good) return;
+    constexpr float H = 20, LARGER = 1.15f;         // drawn 20 high, shown 23
+    auto whole = [](float v) { return int(std::lround(v * LARGER)); };
+    auto start = [&](float width) { Picture p(float(whole(width)), float(whole(H)), s); p.scale = s * LARGER; return p; };
+    auto save = [&](const Picture &p, const std::string &name, float width) { p.save(folder, name.c_str()); sizes_made[name] = {whole(width), whole(H)}; };
+    constexpr Color KEY{0.05f, 0.06f, 0.09f, 0.92f}, EDGE{0.75f, 0.82f, 0.90f};
+    auto write = [&](Picture &p, const char *text, float width, Color c, float height = 14) { letters.write(p, text, (width - letters.width(text, height)) / 2, H / 2, height, c); };
+    for (int kind = PAD_XBOX; kind < PAD_LABELS; kind++) for (int b = 0; b < PAD_BUTTONS; b++) {
+        const bool cross = b >= PAD_UP && b <= PAD_RIGHT, face = b <= PAD_Y, middle = b == PAD_BACK || b == PAD_START, stick = b == PAD_L3 || b == PAD_R3;
+        const float width = face || cross || stick ? 20 : 28;
+        Picture p = start(width);
+        const std::string name = std::string("rfp_") + (kind == PAD_PLAYSTATION ? 'p' : kind == PAD_STEAM ? 's' : 'x') + std::to_string(b);
+        if (cross) {            // the whole cross, with one arm lit
+            auto arms = [](Point q) { return std::min(box(q, 7, 1.5f, 6, 17, 1.6f), box(q, 1.5f, 7, 17, 6, 1.6f)); };
+            p.shape(KEY, [&](Point q) { return arms(q) - 0.6f; });
+            p.shape(EDGE, [&](Point q) { return ring(arms(q), 0.55f); });
+            const int turn = b - PAD_UP;
+            p.shape(WHITE, [&](Point q) { return turn == 0 ? box(q, 7.8f, 2.3f, 4.4f, 5.6f, 0.8f) : turn == 1 ? box(q, 7.8f, 12.1f, 4.4f, 5.6f, 0.8f) : turn == 2 ? box(q, 2.3f, 7.8f, 5.6f, 4.4f, 0.8f) : box(q, 12.1f, 7.8f, 5.6f, 4.4f, 0.8f); });
+        } else if (face) {
+            static constexpr Color xbox[4] = {{0.42f, 0.80f, 0.30f}, {0.95f, 0.32f, 0.27f}, {0.30f, 0.62f, 1.0f}, {0.98f, 0.80f, 0.20f}}, station[4] = {{0.50f, 0.68f, 1.0f}, {1.0f, 0.42f, 0.40f}, {0.95f, 0.58f, 0.85f}, {0.32f, 0.85f, 0.72f}};
+            const Color c = kind == PAD_PLAYSTATION ? station[b] : xbox[b];
+            p.shape(KEY, [](Point q) { return circle(q, 10, 10, 9.2f); });
+            p.shape(c, [](Point q) { return ring(circle(q, 10, 10, 8.7f), 0.6f); });
+            if (kind != PAD_PLAYSTATION) { static const char *const names[] = {"A", "B", "X", "Y"}; write(p, names[b], width, c, 15); }
+            else p.shape(c, [&](Point q) {
+                if (b == PAD_A) return std::min(line(q, {6.6f, 6.6f}, {13.4f, 13.4f}, 0.8f), line(q, {13.4f, 6.6f}, {6.6f, 13.4f}, 0.8f));
+                if (b == PAD_B) return ring(circle(q, 10, 10, 4.2f), 0.8f);
+                if (b == PAD_X) return ring(box(q, 6.3f, 6.3f, 7.4f, 7.4f, 0.3f), 0.8f);
+                return std::min({line(q, {10, 5.4f}, {14.4f, 12.8f}, 0.8f), line(q, {14.4f, 12.8f}, {5.6f, 12.8f}, 0.8f), line(q, {5.6f, 12.8f}, {10, 5.4f}, 0.8f)});
+            });
+        } else if (stick) {
+            p.shape(KEY, [](Point q) { return circle(q, 10, 10, 9.2f); });
+            p.shape(EDGE, [](Point q) { return std::min(ring(circle(q, 10, 10, 8.7f), 0.5f), ring(circle(q, 10, 10, 6.6f), 0.35f)); });
+            write(p, b == PAD_L3 ? "L" : "R", width, WHITE, 12);
+        } else {
+            const float low = middle ? 3 : 1.5f;
+            p.shape(KEY, [&](Point q) { return box(q, 1, low, width - 2, H - 2 * low, 5); });
+            p.shape(EDGE, [&](Point q) { return ring(box(q, 1.3f, low + 0.3f, width - 2.6f, H - 2 * low - 0.6f, 4.7f), 0.5f); });
+            if (!middle) write(p, pad_label(b, PadLabels(kind)), width, WHITE, 13);
+            else p.shape(WHITE, [&](Point q) {
+                if (kind == PAD_STEAM) { const float d = b == PAD_BACK ? -1 : 1; return polygon(q, {{14 + 4 * d, 10}, {14 - 3 * d, 6.2f}, {14 - 3 * d, 13.8f}}); }
+                if (b == PAD_START) return std::min({line(q, {10, 7}, {18, 7}, 0.7f), line(q, {10, 10}, {18, 10}, 0.7f), line(q, {10, 13}, {18, 13}, 0.7f)});
+                if (kind == PAD_XBOX) return std::min(ring(box(q, 9.5f, 6, 6, 5, 0.6f), 0.6f), ring(box(q, 12.5f, 9, 6, 5, 0.6f), 0.6f));
+                return std::min({line(q, {14, 13}, {14, 7}, 0.7f), line(q, {10.8f, 13}, {9.4f, 8}, 0.7f), line(q, {17.2f, 13}, {18.6f, 8}, 0.7f)});
+            });
+        }
+        save(p, name, width);
+    }
+    static const struct { const char *name, *italian, *english; } words[] = {
+        {"rfp_ok", "Conferma", "Select"}, {"rfp_back", "Indietro", "Back"}, {"rfp_tabs", "Schede", "Tabs"}, {"rfp_who", "Personaggio", "Character"},
+        {"rfp_choose", "Scegli", "Choose"}, {"rfp_next", "Continua", "Continue"}, {"rfp_target", "Bersaglio", "Target"}, {"rfp_act", "Azione", "Action"}};
+    for (const auto &i : words) {
+        const char *text = game_italian() ? i.italian : i.english;
+        const float width = std::ceil(letters.width(text, 15)) + 12;
+        Picture p = start(width);
+        p.shape({DARK.r, DARK.g, DARK.b, 0.7f}, [&](Point q) { return box(q, 0.5f, 1, width - 1, H - 2, 6); });
+        write(p, text, width, WHITE, 15);
+        save(p, i.name, width);
+    }
 }

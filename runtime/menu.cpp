@@ -24,7 +24,8 @@ struct { u32 panel = 0, button = 0, table = 0; } shape;         // the format, i
 const Extent *place;            // for the part that is being made
 
 // ---- Words, in the language of the game: Italian, or English
-const char *say(const char *it, const char *en) {
+}
+bool game_italian() {
     static const bool italian = [] {
         FILE *f = fopen(host_path(".\\dialog.tlk").c_str(), "rb");
         u32 h[3] = {};
@@ -32,8 +33,10 @@ const char *say(const char *it, const char *en) {
         if (f) fclose(f);
         return good && h[2] == 3;
     }();
-    return italian ? it : en;
+    return italian;
 }
+namespace {
+const char *say(const char *it, const char *en) { return game_italian() ? it : en; }
 struct Words {                  // a string of the game
     u32 at_, letters;
     explicit Words(const std::string &s) {
