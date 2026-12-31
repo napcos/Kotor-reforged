@@ -184,9 +184,7 @@ layout(location = 0) out vec4 o;
 void main() {
     const ivec2 p = ivec2(gl_FragCoord.xy) - f.corner;
     const vec4 n = texelFetch(normals, clamp(p, ivec2(0), ivec2(f.size) - 1), 0);
-#ifndef SHOW
     if (!lit_kind(n.w)) discard;
-#endif
     const float far = texelFetch(fars, p, 0).r;
     vec2 left;
     if (f.divide == 1) left = texelFetch(found, p, 0).rg;
@@ -209,11 +207,5 @@ void main() {
     const float rest = open * mix(1, left.y, 1 - 0.6 * smoothstep(0.92, 1, most));
     const vec3 lit = max(c - f.fog_colour * (1 - clear), 0) / max(c, 1e-3);
     o = vec4(1 - lit * (1 - rest), 1);
-#ifdef SHOW
-    const vec2 z = (vec2(p) + 0.5) / f.size;
-    if (z.x < 0.5 && z.y < 0.5) o = vec4(vec3(pow(textureLod(things, z * 2, 0).r, 2) * 0.6), 1);
-    else if (z.y < 0.5) o = vec4(vec3(textureLod(walls, z * 2 - vec2(1, 0), 0).r), 1);
-    else { const vec2 y = z * 2 - vec2(z.x < 0.5 ? 0 : 1, 1); const vec4 g = texelFetch(normals, ivec2(y * f.size), 0); o = z.x < 0.5 ? vec4(int(g.w + 0.5) == LIT, int(g.w + 0.5) == FIXED, int(g.w + 0.5) == SHINING, 1) : vec4(texelFetch(found, ivec2(y * f.size), 0).ggg, 1); }
-#endif
 }
 )";

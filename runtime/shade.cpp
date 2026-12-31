@@ -139,8 +139,8 @@ void start() {
 VkPipeline put_for(u32 samples) {
     VkPipeline &p = put_pipeline[samples];
     if (p) return p;
-    PipelineWants w{full_vertex, module_of(std::string(shade_common) + (getenv("KOTOR_SHADE_SHOW") ? "#define SHOW\n" : "") + shade_put, false), look_layout, pass_of(samples)};
-    w.multiply = !getenv("KOTOR_SHADE_SHOW"); w.samples = samples;
+    PipelineWants w{full_vertex, module_of(std::string(shade_common) + shade_put, false), look_layout, pass_of(samples)};
+    w.multiply = true; w.samples = samples;
     return p = pipeline_make(w);
 }
 
@@ -333,12 +333,12 @@ void shade_draw(Target &t, const RayView &v, const Scene &s, bool shadows, bool 
     const ShadeSettings &set = shade_settings();
     const u32 w = u32(v.width), h = u32(v.height), divide = std::max(shadows ? set.shadows : 0, corners ? set.corners : 0) <= 1 ? 2 : 1;
     const u32 map = !shadows ? 0 : set.shadows == 1 ? 2048 : 4096;
-    if (!map && !things.image) pictures_make(w, h, divide, 64); else pictures_make(w, h, divide, map);
+    pictures_make(w, h, divide, map || things.image ? map : 64);         // without shadows the shaders still want pictures to read
 
     Numbers n{};
     std::copy(v.lens, v.lens + 2, n.lens); n.size[0] = float(w); n.size[1] = float(h);
     std::copy(v.fog_colour, v.fog_colour + 3, n.fog_colour); n.fog_begin = v.fog[0]; n.fog_end = v.fog[1];
-    n.slot = 1.0f / SIDE; n.soft = 0.07f; n.radius = 1.1f;
+    n.slot = 1.0f / SIDE; n.soft = 0.045f; n.radius = 1.1f;
     n.corner[0] = v.x; n.corner[1] = v.y; n.divide = i32(divide);
     static const i32 looks[] = {0, 6, 8, 12}, taps[] = {0, 8, 12, 24}, slices[] = {0, 1, 2, 3}, steps[] = {0, 4, 5, 8};
     if (shadows) { n.looks = looks[set.shadows]; n.taps = taps[set.shadows]; }
