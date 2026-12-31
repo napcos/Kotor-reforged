@@ -168,7 +168,7 @@ struct Row {
 enum Page { GAME, VIDEO, SOUND, CONTROLLER, MODS, PAGES };
 struct Settings {
     int format = 0, size = 0, interface_size = 75, full = 1, smooth = 0, vsync = 1, aniso = 1, effects = 1, shadows = 1, soft = 1, grass = 1, textures = 2, brightness = 57, echo = 1;
-    int rays = 0, ray_shadows = 1, ray_mirrors = 1, ray_light = 1;
+    int scene_shadows = 2, corners = 2, rays = 0, ray_shadows = 1, ray_mirrors = 1, ray_light = 1;
     PadSettings pad;
 } chosen;
 std::vector<PictureSize> sizes;                 // of the chosen format. [0]: the largest that fits in the screen, written 0x0
@@ -194,7 +194,7 @@ void settings_open() {
     }
     s.interface_size = std::clamp(setting(OUR_SETTINGS, OUR_PART, "Interface", 75), 25, 100);
     auto ours = [](const char *name, int &v, int high) { v = std::clamp(setting(OUR_SETTINGS, OUR_PART, name, v), 0, high); };
-    ours("RayTracing", s.rays, 3); ours("RayShadows", s.ray_shadows, 1); ours("RayReflections", s.ray_mirrors, 1); ours("RayLight", s.ray_light, 1);
+    ours("SceneShadows", s.scene_shadows, 3); ours("AmbientOcclusion", s.corners, 3); ours("RayTracing", s.rays, 3); ours("RayShadows", s.ray_shadows, 1); ours("RayReflections", s.ray_mirrors, 1); ours("RayLight", s.ray_light, 1);
     auto game = [](const char *name, int &v, int low, int high) { v = std::clamp(setting(GAME_SETTINGS, VIDEO_PART, name, v), low, high); };
     game("FullScreen", s.full, 0, 1); game("Anti Aliasing", s.smooth, 0, 8); game("V-Sync", s.vsync, 0, 1); game("Anisotropy", s.aniso, 1, 16); game("Frame Buffer", s.effects, 0, 1); game("Shadows", s.shadows, 0, 1);
     game("Soft Shadows", s.soft, 0, 1); game("Grass", s.grass, 0, 1); game("Texture Quality", s.textures, 0, 2); game("Brightness", s.brightness, 0, 100);
@@ -208,7 +208,7 @@ bool settings_save() {
     auto n = [](int v) { return std::to_string(v); };
     const PictureSize size = sizes[size_t(s.size)];
     bool good = settings_change(OUR_SETTINGS, OUR_PART, {{"Format", formats[s.format].name}, {"Resolution", n(size.width) + "x" + n(size.height)}, {"Interface", n(s.interface_size)}, {"Launcher", "1"},
-                                                              {"RayTracing", n(s.rays)}, {"RayShadows", n(s.ray_shadows)}, {"RayReflections", n(s.ray_mirrors)}, {"RayLight", n(s.ray_light)}}) && s.pad.write();
+                                                              {"SceneShadows", n(s.scene_shadows)}, {"AmbientOcclusion", n(s.corners)}, {"RayTracing", n(s.rays)}, {"RayShadows", n(s.ray_shadows)}, {"RayReflections", n(s.ray_mirrors)}, {"RayLight", n(s.ray_light)}}) && s.pad.write();
     good = good && settings_change(GAME_SETTINGS, VIDEO_PART, {{"FullScreen", n(s.full)}, {"Anti Aliasing", n(s.smooth)}, {"V-Sync", n(s.vsync)}, {"Anisotropy", n(s.aniso)}, {"Frame Buffer", n(s.effects)}, {"Shadows", n(s.shadows)},
                                                                  {"Soft Shadows", n(s.soft)}, {"Grass", n(s.grass)}, {"Texture Quality", n(s.textures)}, {"Brightness", n(s.brightness)}});
     return good && settings_change(GAME_SETTINGS, SOUND_PART, s.echo ? std::vector<std::pair<std::string, std::string>>{{"EAX", "3"}, {"Force Software", "0"}} : std::vector<std::pair<std::string, std::string>>{{"EAX", "0"}});
@@ -628,6 +628,8 @@ void make_rows() {
         rows.push_back(choice(say("Risoluzione", "Resolution"), say("Oltre quella dello schermo: più pulita, ma più pesante", "Higher than the desktop: cleaner, but slower"), o, s.size, [&s](int i) { s.size = i; }));
         rows.push_back(yes_no(say("Schermo intero", "Full screen"), "", s.full));
         rows.push_back(number(say("Grandezza di scritte e icone", "Text and icon size"), say("100%: come nel gioco originale a 800x600", "100%: same as the original game at 800x600"), s.interface_size, 25, 100, 5, "%"));
+        rows.push_back(choice(say("Ombre migliori", "Better shadows"), say("Morbide, di personaggi e oggetti. Vanno su ogni scheda video", "Soft ones, of characters and things. On every graphics card"), {say("No", "Off"), say("Basse", "Low"), say("Medie", "Medium"), say("Alte", "High")}, s.scene_shadows, [&s](int i) { s.scene_shadows = i; }));
+        rows.push_back(choice(say("Occlusione ambientale", "Ambient occlusion"), say("Angoli e punti di contatto più scuri. Va su ogni scheda video", "Darker corners and contacts. On every graphics card"), {say("No", "Off"), say("Bassa", "Low"), say("Media", "Medium"), say("Alta", "High")}, s.corners, [&s](int i) { s.corners = i; }));
         rows.push_back(choice("Ray tracing", say("Serve una GeForce RTX, Radeon RX 6000, Arc o più recente", "Needs a GeForce RTX, Radeon RX 6000, Arc or newer"),
                               {say("No", "Off"), say("Basso", "Low"), say("Medio", "Medium"), say("Alto", "High")}, s.rays, [&s](int i) { s.rays = i; }));
         if (s.rays) {
@@ -639,7 +641,7 @@ void make_rows() {
         rows.push_back(one_of(say("Filtro anisotropico", "Anisotropic filtering"), say("Pavimenti e pareti nitidi anche in lontananza", "Keeps distant floors and walls sharp"), {{1, say("No", "Off")}, {2, "2x"}, {4, "4x"}, {8, "8x"}, {16, "16x"}}, s.aniso));
         rows.push_back(yes_no("V-Sync", say("Evita le immagini spezzate", "Prevents screen tearing"), s.vsync));
         rows.push_back(yes_no(say("Effetti speciali", "Frame buffer effects"), say("Bagliori e distorsioni", "Glow and distortions"), s.effects));
-        rows.push_back(yes_no(say("Ombre", "Shadows"), "", s.shadows));
+        rows.push_back(yes_no(say("Ombre", "Shadows"), s.scene_shadows ? say("Quelle del gioco. Al loro posto ci sono le ombre migliori", "Those of the game. Better shadows take their place") : "", s.shadows));
         rows.push_back(yes_no(say("Ombre sfumate", "Soft shadows"), "", s.soft));
         rows.push_back(yes_no(say("Erba", "Grass"), "", s.grass));
         rows.push_back(choice(say("Qualità delle texture", "Texture quality"), "", {say("Bassa", "Low"), say("Media", "Medium"), say("Alta", "High")}, s.textures, [&s](int i) { s.textures = i; }));

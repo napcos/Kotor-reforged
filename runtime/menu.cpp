@@ -1,5 +1,5 @@
-// Ray tracing in the advanced graphics options of the game, and the format of the picture in the graphics options. The first panel has six rows, made by the original from its own file;
-// ours are four more, copies of rows of that file with other words, so they look like the rest whatever file there is.
+// Shadows, ambient occlusion and ray tracing in the advanced graphics options of the game, and the format of the picture in the graphics options. The first panel has six rows, made by the original from its own file;
+// ours are six more, copies of rows of that file with other words, so they look like the rest whatever file there is.
 #include "menu.hpp"
 #include "display.hpp"
 #include "files.hpp"
@@ -17,8 +17,8 @@ constexpr u32 STRING = 0x5e5a90, STRING_END = 0x5e5c20, STRING_SET = 0x5e5c50, S
 constexpr u32 BUTTON_SIZE = 0x1c4, BOX_SIZE = 0x2b4, BUTTON_TEXT = 0x16c, BOX_STATE = 0x1c8, FLAGS = 0x44, SHOWN = 2, ENABLED = 8, DOWN = 0x4c, DESCRIPTION = 0x14c, DEFAULT_BUTTON = 0x1f88, CANCEL_BUTTON = 0x214c;
 enum { HOVER = 0, PRESS = 0x27 };
 
-enum { QUALITY, LESS, MORE, SHADOWS, MIRRORS, LIGHT, PARTS };
-struct Rows { u32 panel = 0, part[PARTS] = {}, table = 0; RaySettings before; } rows;
+enum { SHADE, SHADE_LESS, SHADE_MORE, CORNERS, CORNERS_LESS, CORNERS_MORE, QUALITY, LESS, MORE, SHADOWS, MIRRORS, LIGHT, PARTS };     // a level has its name, and an arrow on each side
+struct Rows { u32 panel = 0, part[PARTS] = {}, table = 0; RaySettings before; ShadeSettings shade_before; } rows;
 struct { u32 panel = 0, button = 0, table = 0; } shape;         // the format, in the graphics options
 const Extent *place;            // for the part that is being made
 
@@ -59,11 +59,19 @@ void enable(u32 part, bool yes) { if (((*at<u32>(part + FLAGS) & ENABLED) != 0) 
 
 void refresh() {
     const RaySettings &s = ray_settings();
+    const ShadeSettings &d = shade_settings();
     const bool can = rays_possible(), on = can && s.quality;
-    const char *const names[] = {say("No", "Off"), say("Basso", "Low"), say("Medio", "Medium"), say("Alto", "High")};
-    write(rows.part[QUALITY], std::string("Ray tracing: ") + names[can ? s.quality : 0]);
+    using Names = const char *const[4];
+    const Names shadows{say("No", "Off"), say("Basse", "Low"), say("Medie", "Medium"), say("Alte", "High")}, corners{say("No", "Off"), say("Bassa", "Low"), say("Media", "Medium"), say("Alta", "High")},
+        rays{say("No", "Off"), say("Basso", "Low"), say("Medio", "Medium"), say("Alto", "High")};
     auto shown = [](u32 part, bool yes) { u32 &f = *at<u32>(part + FLAGS); f = yes ? f | SHOWN : f & ~SHOWN; };
-    shown(rows.part[LESS], can && s.quality > 0); shown(rows.part[MORE], can && s.quality < 3);
+    auto level = [&](int n, const char *name, const Names &names, int value, bool possible) {
+        write(rows.part[n], std::string(name) + names[value]);
+        shown(rows.part[n + 1], possible && value > 0); shown(rows.part[n + 2], possible && value < 3);
+    };
+    level(SHADE, say("Ombre migliori: ", "Better shadows: "), shadows, d.shadows, true);
+    level(CORNERS, say("Occlusione: ", "Occlusion: "), corners, d.corners, true);
+    level(QUALITY, "Ray tracing: ", rays, can ? s.quality : 0, can);
     auto box = [&](int n, int value) { u32 &f = *at<u32>(rows.part[n] + BOX_STATE); f = (f & ~1u) | u32(on && value); enable(rows.part[n], on); };
     box(SHADOWS, s.shadows); box(MIRRORS, s.mirrors); box(LIGHT, s.around);
 }
@@ -73,7 +81,11 @@ int part_of(u32 part) { return int(std::find(rows.part, rows.part + PARTS, part)
 void done(Guest &g) { g.eip = *at<u32>(g.esp); g.esp += 8; }
 void hover(Guest &g) {
     const int n = part_of(at<u32>(g.esp)[1]);
-    const std::string help = !rays_possible() ? say("Il ray tracing non è disponibile: serve una scheda video che lo abbia, come GeForce RTX, Radeon RX 6000, Arc o più recenti, con i driver aggiornati.",
+    const std::string help = n <= SHADE_MORE ? say("Ombre migliori: personaggi e oggetti fanno un'ombra morbida, più sfumata lontano da chi la fa. Prendono il posto delle ombre del gioco e vanno su ogni scheda video.\n\nCon le ombre in ray tracing accese contano quelle.\n\nSe il gioco rallenta, scegli Basse.",
+                                                       "Better shadows: characters and things cast a soft shadow, softer far from what casts it. They take the place of the shadows of the game and work on every graphics card.\n\nWhen ray traced shadows are on, those are used.\n\nIf the game slows down, choose Low.")
+        : n <= CORNERS_MORE ? say("Occlusione ambientale: angoli, fessure e punti di contatto sono più scuri, come nella realtà. Va su ogni scheda video.\n\nCon la luce indiretta in ray tracing accesa conta quella.\n\nSe il gioco rallenta, scegli Bassa.",
+                                  "Ambient occlusion: corners, gaps and places where things touch are darker, as in reality. It works on every graphics card.\n\nWhen ray traced indirect light is on, that is used.\n\nIf the game slows down, choose Low.")
+        : !rays_possible() ? say("Il ray tracing non è disponibile: serve una scheda video che lo abbia, come GeForce RTX, Radeon RX 6000, Arc o più recenti, con i driver aggiornati.",
                                                      "Ray tracing is not available: it needs a graphics card that has it, such as GeForce RTX, Radeon RX 6000, Arc or newer, with recent drivers.")
         : n == SHADOWS ? say("Ombre in ray tracing: ogni cosa fa ombra, più sfumata lontano da chi la fa. Prendono il posto delle ombre del gioco.", "Ray traced shadows: everything casts a shadow, softer far from what casts it. They take the place of the shadows of the game.")
         : n == MIRRORS ? say("Riflessi in ray tracing: pavimenti e metalli riflettono quello che c'è davvero intorno.", "Ray traced reflections: floors and metal mirror what is really around them.")
@@ -88,19 +100,26 @@ void hover(Guest &g) {
 }
 void press(Guest &g) {
     const int n = part_of(at<u32>(g.esp)[1]);
-    RaySettings s = ray_settings();
-    if (n < PARTS && *at<u32>(rows.part[n] + DOWN) && rays_possible() && (s.quality || n <= MORE)) {
-        if (n == QUALITY) s.quality = (s.quality + 1) % 4; else if (n == LESS) s.quality = std::max(s.quality - 1, 0); else if (n == MORE) s.quality = std::min(s.quality + 1, 3);
-        else if (n == SHADOWS) s.shadows = !s.shadows; else if (n == MIRRORS) s.mirrors = !s.mirrors; else s.around = !s.around;
-        ray_settings_change(s);
-        call_method(guest_function(SOUND), *at<u32>(rows.panel + 0x18), 1u);
+    if (n < PARTS && *at<u32>(rows.part[n] + DOWN)) {
+        // The name goes round, the arrows stop at the ends
+        auto level = [&](int first, int &v) { v = n == first ? (v + 1) % 4 : std::clamp(v + (n == first + 1 ? -1 : 1), 0, 3); };
+        RaySettings s = ray_settings();
+        ShadeSettings d = shade_settings();
+        bool done_ = true;
+        if (n < QUALITY) { if (n < CORNERS) level(SHADE, d.shadows); else level(CORNERS, d.corners); shade_settings_change(d); }
+        else if (rays_possible() && (s.quality || n <= MORE)) {
+            if (n <= MORE) level(QUALITY, s.quality);
+            else if (n == SHADOWS) s.shadows = !s.shadows; else if (n == MIRRORS) s.mirrors = !s.mirrors; else s.around = !s.around;
+            ray_settings_change(s);
+        } else done_ = false;
+        if (done_) call_method(guest_function(SOUND), *at<u32>(rows.panel + 0x18), 1u);
     }
     if (n < PARTS) refresh();
     done(g);
 }
 void go_on(Guest &g, u32 function) { g.eip = guest_function(function); }
-void defaults(Guest &g) { if (rows.panel) { ray_settings_change(RaySettings{}); refresh(); } go_on(g, DEFAULTS); }
-void cancel(Guest &g) { if (rows.panel) ray_settings_change(rows.before); go_on(g, CANCEL); }
+void defaults(Guest &g) { if (rows.panel) { ray_settings_change(RaySettings{}); shade_settings_change(ShadeSettings{}); refresh(); } go_on(g, DEFAULTS); }
+void cancel(Guest &g) { if (rows.panel) { ray_settings_change(rows.before); shade_settings_change(rows.shade_before); } go_on(g, CANCEL); }
 void panel_end(Guest &g) {      // the first of the functions of the panel: our parts go before it does
     if (rows.panel == g.ecx) {
         const u32 panel = g.ecx, table = rows.table;
@@ -149,7 +168,7 @@ void shape_end(Guest &g) {
 
 // ---- Making it
 constexpr Extent SHAPE{60, 189, 240, 22};              // under the resolution
-constexpr int FIRST = 90, STEP = 40, CLOSE = 30, ROWS = 6;
+constexpr int FIRST = 90, STEP = 40, CLOSE = 25, ROWS = 6;
 u32 make_part(u32 panel, const char *like, u32 size, u32 make, const Extent &e) {
     const u32 p = u32(call(guest_function(NEW), size));
     std::memset(at(p), 0, size);
@@ -176,15 +195,17 @@ void add_shape(u32 panel) {
     shape_text();
 }
 void add_rows(u32 panel) {
-    rows = {}; rows.panel = panel; rows.before = ray_settings();
-    static const struct { const char *like; u32 size, make; Extent e; } kinds[PARTS] = {
-        {"BTN_TEXQUAL", BUTTON_SIZE, MAKE_BUTTON, {80, 0, 200, CLOSE}}, {"BTN_TEXQUALLEFT", BUTTON_SIZE, MAKE_BUTTON, {60, 2, 24, 25}}, {"BTN_TEXQUALRIGHT", BUTTON_SIZE, MAKE_BUTTON, {276, 2, 24, 25}},
-        {"CB_FRAMEBUFF", BOX_SIZE, MAKE_BOX, {60, CLOSE, 240, CLOSE}}, {"CB_FRAMEBUFF", BOX_SIZE, MAKE_BOX, {60, 2 * CLOSE, 240, CLOSE}}, {"CB_FRAMEBUFF", BOX_SIZE, MAKE_BOX, {60, 3 * CLOSE, 240, CLOSE}}};
+    rows = {}; rows.panel = panel; rows.before = ray_settings(); rows.shade_before = shade_settings();
+    int row = ROWS;
     for (int i = 0; i < PARTS; i++) {
-        Extent e = kinds[i].e;
-        e.top += FIRST + ROWS * CLOSE;
-        const u32 p = make_part(panel, kinds[i].like, kinds[i].size, kinds[i].make, e);
-        rows.part[i] = p;
+        const int top = FIRST + row * CLOSE;
+        auto make = [&](const char *like, u32 size, u32 maker, const Extent &e) { rows.part[i] = make_part(panel, like, size, maker, e); };
+        if (i >= SHADOWS) { make("CB_FRAMEBUFF", BOX_SIZE, MAKE_BOX, {60, top, 240, CLOSE}); row++; continue; }
+        switch (i % 3) {
+        case 0: make("BTN_TEXQUAL", BUTTON_SIZE, MAKE_BUTTON, {80, top, 200, CLOSE}); break;
+        case 1: make("BTN_TEXQUALLEFT", BUTTON_SIZE, MAKE_BUTTON, {60, top, 24, CLOSE}); break;
+        default: make("BTN_TEXQUALRIGHT", BUTTON_SIZE, MAKE_BUTTON, {276, top, 24, CLOSE}); row++;
+        }
     }
     rows.table = own_end(panel, PANEL_TABLE, address("menu_end", panel_end));
 }
