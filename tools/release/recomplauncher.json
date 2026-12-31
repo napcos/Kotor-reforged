@@ -208,6 +208,24 @@
       "defaults": { "KOTOR Reforged/Hud": "1" }
     },
     {
+      "id": "menus",
+      "label": "Menus",
+      "group": "Video",
+      "in": "reforged",
+      "help": "Inventory, map, options and the others in the style of KOTOR Reforged, or as in the original game.",
+      "choices": [
+        {
+          "label": "New",
+          "set": { "KOTOR Reforged/Menus": "1" }
+        },
+        {
+          "label": "Original",
+          "set": { "KOTOR Reforged/Menus": "0" }
+        }
+      ],
+      "defaults": { "KOTOR Reforged/Menus": "1" }
+    },
+    {
       "id": "ray_tracing",
       "label": "Ray Tracing",
       "group": "Video",

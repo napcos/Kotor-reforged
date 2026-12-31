@@ -36,7 +36,7 @@ enum Align { TOP_LEFT = 9, TOP_MIDDLE = 10, TOP_RIGHT = 12, LEFT = 17, MIDDLE = 
 const char *const TEXT = "rfm_text", *const TITLE = "rfm_title", *const SMALL = "rfm_small";
 struct Tint { float r, g, b; };
 constexpr Tint WHITE{0.90f, 0.95f, 1.0f}, SOFT{0.62f, 0.74f, 0.86f}, BLUE{0.25f, 0.68f, 1.0f};
-constexpr int GAP = 14, TOP = 112, TALL = 406, BAR = 532, BAR_TALL = 32;
+constexpr int GAP = 14, TOP = 108, TALL = 402, BAR = 521, BAR_TALL = 32;
 
 void set_extent(Struct &c, Box b) { if (Struct *e = c.part("EXTENT")) { e->number("LEFT", b.x); e->number("TOP", b.y); e->number("WIDTH", b.w); e->number("HEIGHT", b.h); } }
 Struct &border(Struct &c, const char *which) {
@@ -143,7 +143,10 @@ void equipment(Panel &p) {
     p.words("LBL_TITLE", {p.left + 4, 70, w - 8, 32}, TITLE, LEFT); p.words("LBL_SELECTTITLE", {x + 4, 70, rest - 8, 32}, TEXT, LEFT, SOFT);
     p.frame({p.left, TOP, w, TALL});
     const int sx = p.left + w - 16 - 2 * step - slot, sy = TOP + 44, px = p.left + 16;
-    p.frame({px - 2, sy - 2, 104, 104}, "q"); p.hide("LBL_PORT_BORD"); p.place("LBL_PORTRAIT", {px, sy, 100, 100});
+    // While an object is chosen the game hides the person and the slots, and shows what the object is in their place
+    const int face = p.left + (sx - p.left - 128) / 2;
+    if (Struct *c = p.place("LBL_PORT_BORD", {face - 2, sy + 39, 132, 132})) frame_look(border(*c, "BORDER"), "q");
+    p.place("LBL_PORTRAIT", {face, sy + 41, 128, 128});
     p.hide("LBL_TXTBAR"); p.words("LBL_SLOTNAME", {sx, TOP + 12, 2 * step + slot, 24}, TEXT, MIDDLE, SOFT);
     static const char *const slots[3][3] = {{"IMPLANT", "HEAD", "HANDS"}, {"ARM_L", "BODY", "ARM_R"}, {"WEAP_L", "BELT", "WEAP_R"}};
     for (int i = 0; i < 9; i++) {
@@ -151,15 +154,15 @@ void equipment(Panel &p) {
         p.icon((std::string("BTN_INV_") + slots[i / 3][i % 3]).c_str(), b, "rfm_slot", "rfm_sloth");
         p.place((std::string("LBL_INV_") + slots[i / 3][i % 3]).c_str(), b.in(1));
     }
-    p.picture("LBL_DEF_INFO", {px, sy + 112, 48, 104}, "rfm_stats");
-    p.words("LBL_VITALITY", {px + 52, sy + 114, 70, 48}, TEXT, LEFT); p.words("LBL_DEF", {px + 52, sy + 166, 70, 48}, TEXT, LEFT);
-    const int y = sy + 3 * step + 18, col = (w - 32) / 4;
-    p.hide("LBL_ATTACK_INFO"); p.frame({px, y, w - 32, 90}, "q");
+    const int y = TOP + TALL - 118, bx = px + 134, bw = w - 32 - 134, col = bw / 4;
+    p.picture("LBL_DEF_INFO", {px, y, 48, 104}, "rfm_stats");
+    p.words("LBL_VITALITY", {px + 54, y + 2, 72, 48}, TEXT, LEFT); p.words("LBL_DEF", {px + 54, y + 54, 72, 48}, TEXT, LEFT);
+    p.hide("LBL_ATTACK_INFO"); p.frame({bx, y, bw, 104}, "q");
     for (int row = 0; row < 2; row++) {
-        const int top = y + 10 + 36 * row;
-        p.words(row ? "LBL_TOHITL" : "LBL_ATKL", {px, top, col, 34}, TEXT, MIDDLE); p.words(row ? "LBL_TOHIT" : "LBL_DAMAGE", {px + col, top, w - 32 - 2 * col, 34}, TEXT, MIDDLE, SOFT); p.words(row ? "LBL_TOHITR" : "LBL_ATKR", {px + w - 32 - col, top, col, 34}, TEXT, MIDDLE);
+        const int top = y + 14 + 40 * row;
+        p.words(row ? "LBL_TOHITL" : "LBL_ATKL", {bx, top, col, 36}, TEXT, MIDDLE); p.words(row ? "LBL_TOHIT" : "LBL_DAMAGE", {bx + col, top, bw - 2 * col, 36}, TEXT, MIDDLE, SOFT); p.words(row ? "LBL_TOHITR" : "LBL_ATKR", {bx + bw - col, top, col, 36}, TEXT, MIDDLE);
     }
-    p.list("LB_DESC", {p.left + 14, TOP + 14, w - 28, TALL - 28 - 66}, 0, TEXT, TOP_LEFT); p.words("LBL_CANTEQUIP", {p.left + 14, TOP + TALL - 74, w - 28, 60}, TEXT, MIDDLE, {1, 0.42f, 0.36f});
+    p.list("LB_DESC", {p.left + 14, TOP + 14, w - 28, TALL - 118 - 28}, 0, TEXT, TOP_LEFT); p.words("LBL_CANTEQUIP", {bx + 8, y + 8, bw - 16, 88}, TEXT, MIDDLE, {1, 0.42f, 0.36f});
     p.frame({x, TOP, rest, TALL}); p.list("LB_ITEMS", Box{x, TOP, rest, TALL}.in(8), 0, TEXT, MIDDLE);
     p.people(); p.button("BTN_EQUIP", p.action(1)); p.button("BTN_BACK", p.action(0));
 }
@@ -187,7 +190,7 @@ void character(Panel &p) {
     for (int i = 0; i < 6; i++) {
         const int top = y + 8 + 33 * i, end = x + half - 12, last = b + rest - half - GAP - 12;
         p.words(names[i][0], {a, top, half - 100, 33}, TEXT, LEFT, SOFT); p.words(names[i][1], {end - 74, top, 36, 33}, TEXT, RIGHT); p.words(names[i][2], {end - 34, top, 34, 33}, TEXT, RIGHT, BLUE);
-        p.words(others[i][0], {b + 14, top, rest - half - GAP - 110, 33}, TEXT, LEFT, SOFT); p.words(others[i][1], {last - 84, top, 84, 33}, TEXT, RIGHT);
+        p.words(others[i][0], {b + 14, top, rest - half - GAP - 74, 33}, TEXT, LEFT, SOFT); p.words(others[i][1], {last - 84, top, 84, 33}, TEXT, RIGHT);
     }
     const int bottom = y + high + GAP, tall = TOP + TALL - bottom, middle = x + rest / 2;
     p.frame({x, bottom, rest, tall});
@@ -330,7 +333,7 @@ void text_lines(Guest &g) {
             const float x = ((*at<float>(right + *c * 12) - *at<float>(left + *c * 12)) * *at<float>(letters + 0xc) + *at<float>(letters + 0x10)) * *at<float>(t + 0x40) * 100;
             real += x; counted += std::floor(x);
         }
-        if (real > float(w) * 0.9f && counted > 0) width = int(float(w) * counted / real);
+        if (real > float(w) * 0.9f && counted > 0) width = int(float(w) * counted / real * 0.97f);     // not each line has the same letters
         g.ecx = t;
     }
     g.eip = guest_function(0x45a2f0);

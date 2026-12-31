@@ -39,6 +39,7 @@ void menus_draw(const std::string &folder, float s) {
     frame_parts(folder, "confirm5", "confirm6", "dialog3", {0.03f, 0.05f, 0.08f, 0.96f}, BRIGHT, 16, s, 1.4f, 1);
     frame_parts(folder, "confirm1", "confirm2", "dialog2", {0.03f, 0.05f, 0.08f, 0.96f}, BRIGHT, 16, s, 1.4f, 1);
     auto flat = [&](const char *name, Color k) { Picture p(8, 8, 1); p.shape(k, [](Point) { return -9.f; }); p.save(folder, name); };
+    flat("lbl_wupgradeb1", INNER); flat("lbl_wupgradeb2", INNER);
     flat("bluefill", SOFT); flat("dialog", {0.03f, 0.05f, 0.08f, 0.97f});
     { Picture p(16, 16, s); p.shape(SOFT, [](Point q) { return std::min(line(q, {4, 10.5f}, {8, 6}, 1), line(q, {8, 6}, {12, 10.5f}, 1)); }); p.save(folder, "uparrow"); }
     for (int lit = 0; lit < 2; lit++) {

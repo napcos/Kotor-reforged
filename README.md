@@ -121,6 +121,7 @@ The launcher has them all. It writes those of the original game in `swkotor.ini`
 | `[Controller]` | `Enabled`, `Prompts` (the buttons on the screen, while the controller is in use), `Labels` (`Auto`, `Xbox`, `PlayStation`, `Steam`), `DeadZone` and `Sensitivity` in percent, `InvertX`, `InvertY`, `SwapSticks`, and a command for each button, alone or with the left shoulder (`LB+A=Inventory`) |
 | `Interface=75` | Size of text and icons during play, from 25 to 100. 100 is as large as in the original game at 800x600 |
 | `Hud=1` | The interface during play: 1 for the one of KOTOR Reforged, 0 for the original one |
+| `Menus=1` | The menus: 1 for the ones of KOTOR Reforged, 0 for the original ones |
 | `RayTracing=0` | [Ray tracing](#ray-tracing): 0 off, 1 low, 2 medium, 3 high |
 | `RayShadows`, `RayReflections`, `RayLight` | Its parts, 1 or 0 |
 
