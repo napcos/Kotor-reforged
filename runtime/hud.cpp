@@ -70,7 +70,7 @@ bool hud_place(const std::string &name, Extent &e) {
     const HudSizes &z = hud_sizes;
     const Extent map{w - MARGIN - z.map - 4, MARGIN + 4, z.map, z.map}, menu{map.left - 14 - z.menu_width, MARGIN, z.menu_width, z.menu_height};
     const Extent leader{w - MARGIN - z.leader_width, h - MARGIN - z.leader_height, z.leader_width, z.leader_height};
-    const Extent queue{(w - z.queue_width) / 2, h - MARGIN - z.queue_height, z.queue_width, z.queue_height};
+    const Extent queue{std::max((w - z.queue_width) / 2, target_slot(3).x), h - MARGIN - z.queue_height, z.queue_width, z.queue_height};
     auto is = [&](const char *n) { return name == n; };
     auto numbered = [&](const char *n) { const size_t l = std::strlen(n); return name.size() == l + 1 && !name.compare(0, l, n) ? name[l] - '0' : -1; };
     int n;
@@ -99,10 +99,10 @@ bool hud_place(const std::string &name, Extent &e) {
         if ((n = numbered(("BTN_" + kind + "DOWN").c_str())) >= 0 && n < own) { const Slot s = slot(n); e = {s.x, s.y + z.slot_height - 16, z.slot_width, 14}; return true; }
     }
     if (is("LBL_ACTIONDESC") || is("LBL_ACTIONDESCBG")) { e = {MARGIN, bar_top() - 28, 300, 22}; return true; }
-    // The party, on the right: who leads below, the others above
+    // The party, on the right: who leads below, the others above. The first companion is the third for the game
     for (int i = 1; i <= 3; i++) {
         const bool first = i == 1;
-        const Extent back = first ? leader : Extent{w - MARGIN - z.friend_width, leader.top - (i - 1) * (z.friend_height + 6), z.friend_width, z.friend_height};
+        const Extent back = first ? leader : Extent{w - MARGIN - z.friend_width, leader.top - (i == 3 ? 1 : 2) * (z.friend_height + 6), z.friend_width, z.friend_height};
         const int side = first ? 76 : 48, bar = first ? 5 : 4;
         const Extent face{back.left + (back.width - side) / 2, back.top + 5, side, side};
         const std::string d = std::to_string(i);
