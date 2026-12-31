@@ -424,16 +424,16 @@ std::string fragment_text(const FragmentKey &k, const AtiShader *ati) {
     return s + "    o = c;\n}\n";
 }
 
-std::vector<u32> compile(const std::string &glsl, bool vertex) {
+std::vector<u32> compile_for(const std::string &glsl, u32 wanted) {       // a VkShaderStageFlagBits
     static bool started = glslang::InitializeProcess();
     (void)started;
-    EShLanguage stage = vertex ? EShLangVertex : EShLangFragment;
+    const EShLanguage stage = wanted == 1 ? EShLangVertex : wanted == 0x20 ? EShLangCompute : EShLangFragment;
     glslang::TShader shader(stage);
     const char *text = glsl.c_str();
     shader.setStrings(&text, 1);
     shader.setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 100);
     shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_1);
-    shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_3);
+    shader.setEnvTarget(glslang::EShTargetSpv, stage == EShLangCompute ? glslang::EShTargetSpv_1_4 : glslang::EShTargetSpv_1_3);     // rays need 1.4
     const EShMessages rules = EShMessages(EShMsgSpvRules | EShMsgVulkanRules);
     glslang::TProgram program;
     std::vector<u32> out;
@@ -443,4 +443,5 @@ std::vector<u32> compile(const std::string &glsl, bool vertex) {
     glslang::GlslangToSpv(*program.getIntermediate(stage), out);
     return out;
 }
+std::vector<u32> compile(const std::string &glsl, bool vertex) { return compile_for(glsl, vertex ? 1 : 0x10); }
 #endif

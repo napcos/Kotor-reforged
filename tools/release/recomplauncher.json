@@ -124,6 +124,86 @@
       "defaults": { "KOTOR Reforged/Interface": "75" }
     },
     {
+      "id": "ray_tracing",
+      "label": "Ray Tracing",
+      "group": "Video",
+      "in": "reforged",
+      "help": "Needs a graphics card with ray tracing: GeForce RTX, Radeon RX 6000, Arc or newer.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "KOTOR Reforged/RayTracing": "0" }
+        },
+        {
+          "label": "Low",
+          "set": { "KOTOR Reforged/RayTracing": "1" }
+        },
+        {
+          "label": "Medium",
+          "set": { "KOTOR Reforged/RayTracing": "2" }
+        },
+        {
+          "label": "High",
+          "set": { "KOTOR Reforged/RayTracing": "3" }
+        }
+      ],
+      "defaults": { "KOTOR Reforged/RayTracing": "0" }
+    },
+    {
+      "id": "ray_shadows",
+      "label": "Ray Traced Shadows",
+      "group": "Video",
+      "in": "reforged",
+      "help": "With ray tracing: everything casts a shadow.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "KOTOR Reforged/RayShadows": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "KOTOR Reforged/RayShadows": "1" }
+        }
+      ],
+      "defaults": { "KOTOR Reforged/RayShadows": "1" }
+    },
+    {
+      "id": "ray_reflections",
+      "label": "Ray Traced Reflections",
+      "group": "Video",
+      "in": "reforged",
+      "help": "With ray tracing: floors and metal mirror what is really around them.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "KOTOR Reforged/RayReflections": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "KOTOR Reforged/RayReflections": "1" }
+        }
+      ],
+      "defaults": { "KOTOR Reforged/RayReflections": "1" }
+    },
+    {
+      "id": "ray_light",
+      "label": "Ray Traced Indirect Light",
+      "group": "Video",
+      "in": "reforged",
+      "help": "With ray tracing: light bounces off walls and objects, and corners are darker.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "KOTOR Reforged/RayLight": "0" }
+        },
+        {
+          "label": "On",
+          "set": { "KOTOR Reforged/RayLight": "1" }
+        }
+      ],
+      "defaults": { "KOTOR Reforged/RayLight": "1" }
+    },
+    {
       "id": "antialiasing",
       "label": "Antialiasing",
       "group": "Video",

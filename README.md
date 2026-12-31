@@ -16,7 +16,7 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 `kotor-reforged` opens on a launcher, in English and Italian, for mouse, keyboard or controller:
 
 - **Game**: finds the folder of the game (GOG or Steam) or asks for it, and chooses the language of the launcher.
-- **Video**: resolution, full screen, size of text and icons, antialiasing, anisotropic filtering, V-Sync, effects, shadows, grass, textures, brightness.
+- **Video**: resolution, full screen, size of text and icons, ray tracing, antialiasing, anisotropic filtering, V-Sync, effects, shadows, grass, textures, brightness.
 - **Sound**: the echo of rooms.
 - **Controller**: PlayStation, Xbox or Steam button names, sticks, camera, and a command for every button.
 - **Play**: the first time it converts your `swkotor.exe`, showing how far it is, then starts the game. The launcher stays open while you play: when you close the game you can change the settings and play again. If you close the launcher, the game goes on.
@@ -26,6 +26,7 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 - Full screen at the resolution of the monitor, wide screens included (16:9, 16:10 and wider), with the scene wider instead of stretched. The resolution can be chosen in the game options.
 - A Vulkan renderer written for this project, in place of the old OpenGL drivers.
 - The advanced graphics options of the game: antialiasing 2x and 4x, frame buffer effects, soft shadows.
+- [Ray tracing](#ray-tracing), on graphics cards that have it: shadows, reflections and indirect light.
 - A smaller interface during play, with a size of your choice, and sharp text at high resolutions.
 - A new logo in the main menu and, if you add one, a sharp wide picture at the start.
 - The [launcher](#the-launcher) above, and support for [RecompLauncher](#recomplauncher).
@@ -45,6 +46,7 @@ The game is playable. Tested with the GOG 1.03 executable:
 - **Steam Deck**: the AppImage is made for systems like SteamOS, and launcher and game were tried at the 1280x800 of its screen, on a computer. Not yet on a real Steam Deck.
 - **RecompLauncher**: `recomplauncher.json` follows its schema, and its commands were run by hand; not yet from RecompLauncher itself.
 - **Steam and GOG**: the program plays with the files of either. It never reads the original `swkotor.exe`, so the encrypted one of Steam is no obstacle and is left as it is. Only *making* `kotor.img` needs the GOG 1.03 executable, because the encrypted one cannot be converted.
+- **Ray tracing**: seen in seven areas with software Vulkan only, at all its levels and with antialiasing. Not yet on a real graphics card, so its speed is not known.
 - **Antialiasing**: seen at 4x. 2x follows the same path, but the software Vulkan used for the tests does not have it.
 
 ## Running
@@ -58,7 +60,7 @@ Choose the folder of the game, if it was not found already, and press Play. The 
 With the files of Steam, the launcher asks for the `swkotor.exe` of GOG, only for this step.
 
 `kotor.img`, the log and the name of the folder of the game are kept next to the program, or in `~/.local/share/kotor-reforged` with the AppImage.
-A graphics card with Vulkan 1.1 and BC texture compression is needed.
+A graphics card with Vulkan 1.1 and BC texture compression is needed. Ray tracing needs one with `VK_KHR_ray_query`: GeForce RTX, Radeon RX 6000, Arc or newer. Without it the game is drawn as before.
 
 ### Steam Deck
 
@@ -77,6 +79,16 @@ The packages hold a [`recomplauncher.json`](tools/release/recomplauncher.json) f
 | `--prepare` | with `--game`, makes `kotor.img` without a window and ends. It writes lines such as `progress 0.45 Converting swkotor.exe`. Codes: 0 done, 13 encrypted `swkotor.exe` of Steam, 14 not the one of GOG 1.03, 15 no game in the folder, 1 other errors |
 | `--program FILE` | with `--prepare`, a `swkotor.exe` that is not in the folder of the game |
 
+### Ray tracing
+
+It is off at first. The level (low, medium, high) and each of its three parts can be changed in the launcher, or while playing in Options, Graphics, Advanced options, where the picture changes at once:
+
+- **Shadows**: everything casts one, softer far from what casts it. They take the place of the stencil shadows of the game.
+- **Reflections**: floors, metal and armour that showed a fixed picture mirror what is really around them.
+- **Indirect light**: light bounces off walls and things nearby, and corners are darker.
+
+At the low level shadows and light are made at half the resolution; at the high one with more rays. If the game is slow, lower the level first, then the resolution.
+
 ### Settings
 
 The launcher has them all. It writes those of the original game in `swkotor.ini`, and ours in `kotor-reforged.ini`, in the folder of the game:
@@ -86,6 +98,8 @@ The launcher has them all. It writes those of the original game in `swkotor.ini`
 | `Resolution=0x0` | Resolution of the picture, such as `1920x1080`. `0x0` is the one of the monitor. Also in the game: Options, Graphics, Screen resolution |
 | `[Controller]` | `Enabled`, `Labels` (`Auto`, `Xbox`, `PlayStation`, `Steam`), `DeadZone` and `Sensitivity` in percent, `InvertX`, `InvertY`, `SwapSticks`, and a command for each button, alone or with the left shoulder (`LB+A=Inventory`) |
 | `Interface=75` | Size of text and icons during play, from 25 to 100. 100 is as large as in the original game at 800x600 |
+| `RayTracing=0` | [Ray tracing](#ray-tracing): 0 off, 1 low, 2 medium, 3 high |
+| `RayShadows`, `RayReflections`, `RayLight` | Its parts, 1 or 0 |
 
 With `FullScreen=0` in `swkotor.ini` the game runs in a window.
 
@@ -185,6 +199,8 @@ cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
 - `tools/analyze.py` finds the code and the addresses in `swkotor.exe`, with the help of `hints`. SRW (`third_party/srw`) turns the code, about 24,000 functions, into x64 assembly; `nasm` and `tools/link.py` make `kotor.img`.
 - `runtime` loads the image and stands in for Windows: files, memory, threads, window, input, exceptions, sound, movies and graphics, with SDL 2. The converted code still sees 32-bit addresses.
 - `runtime/gl_vulkan.cpp` keeps the OpenGL state that the game asks for, `runtime/shaders.cpp` makes shaders from it, and `runtime/vulkan.cpp` talks to the graphics card.
+- `runtime/rays.cpp` is the ray tracing. The solid part of the scene is drawn as always, while each piece is also kept with its place in the world, skinned as the vertex program of the game would. Then compute shaders (`runtime/rays_shaders.hpp`) send rays from every pixel, average the result over time and nearby pixels, and correct the picture before the game draws glass, smoke and interface.
+- `runtime/menu.cpp` adds our rows to the advanced graphics options of the game.
 - `runtime/launcher.cpp` is the launcher, `runtime/pad.cpp` the controllers, `runtime/reverb.hpp` the echo of rooms.
 - `runtime/display.cpp` holds the changes for modern screens.
 - `tools/compare.py` (needs the Python module `unicorn`) runs every function, original and converted, with the same random values. About 16 differ in each run; many stop early with random values, so it does not cover all of the code.
@@ -210,6 +226,7 @@ cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
 | `KOTOR_TEST=1` | checks exceptions at the start |
 | `KOTOR_WINDOW=1280x720` | runs in a window of this size |
 | `KOTOR_GPU=1` | uses graphics card number 1 |
+| `KOTOR_NO_RAYS=1` | as if the graphics card had no ray tracing |
 | `KOTOR_VALIDATE=1` | turns on the Vulkan validation layers |
 | `KOTOR_OPENGL=1` | draws with the OpenGL of the system, for comparisons (`zink`: the one of Mesa on Vulkan) |
 

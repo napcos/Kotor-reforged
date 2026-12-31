@@ -42,3 +42,4 @@ ProgramText vertex_program(const std::string &arb);            // from an ARB ve
 ProgramText vertex_fixed(const VertexKey &key);
 std::string fragment_text(const FragmentKey &key, const AtiShader *ati);
 std::vector<u32> compile(const std::string &glsl, bool vertex);
+std::vector<u32> compile_for(const std::string &glsl, u32 stage);    // stage: a VkShaderStageFlagBits, compute too

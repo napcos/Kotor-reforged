@@ -1,6 +1,7 @@
 // Modern screens: what the program assumes about sizes, replaced.
 #include "display.hpp"
 #include "files.hpp"
+#include "menu.hpp"
 #include "settings.hpp"
 #include "window.hpp"
 #include <SDL.h>
@@ -101,7 +102,6 @@ template <class T> static T part(u32 file, u32 record, u32 name) {
     guest_free(found);
     return v;
 }
-struct Extent { i32 left, top, width, height; };
 static void load_extent(Guest &g) {     // reads EXTENT of a panel or of one of its controls
     u32 *a = at<u32>(g.esp);
     const u32 file = a[1], record = a[2];
@@ -114,6 +114,7 @@ static void load_extent(Guest &g) {     // reads EXTENT of a panel or of one of 
     guest_free(inner);
     char name[17] = {};
     if (u32 key = *at<u32>(file + 0x14)) std::memcpy(name, at(key), 16);
+    menu_extent(name, e);
     const i32 more = display().game_width - 800, down = display().game_height - 600;
     if (!strncasecmp(name, "mipc28x6", 9) && (more || down)) {
         if (e.width >= 790) { e.width += more; if (e.height >= 590 || e.top > 100) e.height += down; }     // the whole panel, and the room for the arrows at its sides

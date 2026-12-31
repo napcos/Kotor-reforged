@@ -2,6 +2,7 @@
 // for each draw it becomes a pair of shaders (shaders.cpp), a pipeline and the data they read.
 #ifndef KOTOR_NO_VULKAN
 #include "display.hpp"
+#include "rays.hpp"
 #include "shaders.hpp"
 #include "vulkan.hpp"
 #include "window.hpp"
@@ -41,6 +42,7 @@ struct Texture {
     Image image; bool opaque = false;
     VkSampler sampler = nullptr, sampler_flat = nullptr;
     u32 times = 1;      // how much larger the image is than what the game gave: only for letters
+    int holes = -1;     // whether parts of it are not there, by its alpha; -1: not looked at yet
     float scale_x = 1, scale_y = 1;     // the same for a copy of the screen, which has more pixels than the game believes
     ~Texture() { image_drop(image); }
 };
@@ -153,6 +155,7 @@ static bool prepare(Texture &t) {
     if (!t.level[0][0].width) return false;
     const u32 faces = t.cube ? 6 : 1;
     if (!t.changed && t.image.image) return true;
+    t.holes = -1;
     Texture::Level big;
     const u32 times = letters(t) ? 4 : 1;
     if (times > 1) big = enlarge(t.level[0][0], times);
@@ -628,6 +631,189 @@ static VkPrimitiveTopology topology(u32 mode, u32 count, const u32 *in, std::vec
     }
 }
 
+// ---- Ray tracing (rays.cpp). What the solid part of the scene is made of goes there too; when that part is complete, the rays do
+// their work. The game draws in this order: what does not move, shadows, what moves, what is transparent, the interface
+static RayView scene_view;
+static bool main_view(const Context &x, const Target &t) {
+    const Matrix &p = x.projection.back();
+    return !x.pbuffer && p.m[11] == -1 && p.m[0] > 0 && p.m[5] > 0 && x.s.viewport[2] >= i32(t.game_width) - 2 && x.s.viewport[3] * 2 > i32(t.game_height) && x.modelview.size() > 1 && t.zoom == 1;
+}
+static void scene_done(Context &x) {
+    if (!rays_waiting() || !x.window || x.pbuffer) return;
+    rays_draw(*target_of(x.window), scene_view);
+    bound.frame = ~0u;                      // the command buffer has other things now
+}
+enum Part { SOLID, STENCIL_SHADOW, OTHER };
+static Part part_of(const Context &x, const Target &t) {
+    const State &s = x.s;
+    const bool *m = s.color.mask, all = m[0] && m[1] && m[2], none = !m[0] && !m[1] && !m[2];
+    if (s.on.stencil && !s.depth.write && (none || !s.on.depth)) return STENCIL_SHADOW;
+    return s.on.depth && s.depth.write && all && main_view(x, t) ? SOLID : OTHER;
+}
+static u64 hash(u64 h, const void *data, size_t size) {
+    const u8 *p = static_cast<const u8 *>(data);
+    u64 v;
+    for (; size >= 8; size -= 8, p += 8) { std::memcpy(&v, p, 8); h = (h ^ v) * 0x9e3779b97f4a7c15; h ^= h >> 32; }
+    v = 0; std::memcpy(&v, p, size);
+    h = (h ^ v ^ u64(size) << 56) * 0x9e3779b97f4a7c15;
+    return h ^ h >> 29;
+}
+static bool has_holes(Texture &t) {
+    if (t.holes >= 0) return t.holes != 0;
+    const Texture::Level &l = t.level[0][0];
+    if (l.opaque || l.data.empty() || l.format == VK_FORMAT_BC1_RGB_UNORM_BLOCK || l.format == VK_FORMAT_BC1_RGBA_UNORM_BLOCK) { t.holes = 0; return false; }
+    const std::vector<u8> p = pixels_of(l);
+    size_t n = 0;
+    for (size_t i = 3; i < p.size(); i += 4) n += p[i] < 128;
+    t.holes = n > p.size() / 400;          // more than one pixel of a hundred
+    return t.holes != 0;
+}
+static void camera_to_world(const float *turn, const float *v, float w, float *to) { for (int i = 0; i < 3; i++) to[i] = turn[i * 4] * v[0] + turn[i * 4 + 1] * v[1] + turn[i * 4 + 2] * v[2] + turn[i * 4 + 3] * w; }
+// Fills all but the shape. False: not for the rays
+static bool scene_piece(Context &x, const Shaders &h, const Target &t, RayPiece &p) {
+    const State &s = x.s;
+    if (!h.used[0] || h.used[0]->cube || (s.on.blend && s.color.destination != 0x303 && s.color.destination != 0)) return false;
+    if (s.on.alpha && !s.on.cull && s.color.alpha_ref > 0.35f && s.color.alpha_ref < 0.45f) return false;      // grass: it waves, and there is too much of it
+    const float *m = x.modelview[1].m;                  // the camera: the matrix under the one of each thing
+    const float size = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+    if (size < 0.98f || size > 1.02f) return false;
+    if (!rays_waiting()) {                              // the first one
+        const Matrix &q = x.projection.back();
+        float *c = scene_view.place, v[4];
+        for (int i = 0; i < 3; i++) { for (int j = 0; j < 3; j++) c[i * 4 + j] = m[i * 4 + j]; c[i * 4 + 3] = -(m[i * 4] * m[12] + m[i * 4 + 1] * m[13] + m[i * 4 + 2] * m[14]); }
+        scene_view.lens[0] = 1 / q.m[0]; scene_view.lens[1] = 1 / q.m[5];
+        seen_at(t, s.viewport, v);
+        const float top = float(t.height) - (v[1] + v[3]) * t.scale_y;
+        scene_view.x = std::clamp(int(v[0] * t.scale_x + 0.5f), 0, int(t.width)); scene_view.y = std::clamp(int(top + 0.5f), 0, int(t.height));
+        scene_view.width = std::min(int(v[2] * t.scale_x + 0.5f), int(t.width) - scene_view.x); scene_view.height = std::min(int(v[3] * t.scale_y + 0.5f), int(t.height) - scene_view.y);
+        scene_view.fog[0] = scene_view.fog[1] = 0;
+    }
+    if (s.on.fog && s.fog.mode == 0x2601 && !scene_view.fog[1]) { scene_view.fog[0] = s.fog.start; scene_view.fog[1] = s.fog.end; std::memcpy(scene_view.fog_colour, s.fog.color, 12); }
+    const float *turn = scene_view.place, *own = x.modelview.back().m;
+    for (int j = 0; j < 4; j++) { float to[3]; camera_to_world(turn, own + j * 4, j == 3, to); for (int i = 0; i < 3; i++) p.place[i * 4 + j] = to[i]; }
+    const LightState &l = s.light;
+    p.lit = false; p.two_sided = !s.on.cull;
+    for (int i = 0; i < 3; i++) { p.ambient[i] = s.on.lighting ? l.model[i] * l.ambient[i] : 0; p.emission[i] = s.on.lighting ? l.emission[i] : 1; }
+    if (s.on.lighting) {
+        for (int i = 0; i < LIGHTS; i++) if (s.on.light[i]) {
+            const Light &o = l.light[i];
+            RayLight n{};
+            p.lit = true;
+            if (o.position[3]) { const float at[3] = {o.position[0] / o.position[3], o.position[1] / o.position[3], o.position[2] / o.position[3]}; camera_to_world(turn, at, 1, n.at); }
+            else { float d[3]; camera_to_world(turn, o.position, 0, d); for (int k = 0; k < 3; k++) n.at[k] = turn[k * 4 + 3] + d[k] * 1000; }
+            float far = 0;
+            for (int k = 0; k < 3; k++) { n.colour[k] = o.diffuse[k]; n.attenuation[k] = o.attenuation[k]; far += (n.at[k] - p.place[k * 4 + 3]) * (n.at[k] - p.place[k * 4 + 3]); }
+            far = std::sqrt(far);
+            n.size = far > 60 ? far * 0.012f : 0.1f;
+            if (std::max({n.colour[0], n.colour[1], n.colour[2]}) > 0.01f) rays_light(n, p.ambient);
+        }
+        if (l.model[0] + l.model[1] + l.model[2] > 0.02f) p.lit = true;
+    }
+    auto picture = [](Texture *t, const std::shared_ptr<Texture> &owner, RayPicture &to) {
+        if (!t || owner.get() != t || !t->image.view) return;
+        if (!t->sampler) t->sampler = sampler(*t, false);
+        to.keeps = owner; to.image = &t->image; to.sampler = t->sampler;
+    };
+    picture(h.used[0], x.unit[0].d2, p.picture);
+    for (int i = 1; i < 3; i++) if (h.used[i]) { if (h.used[i]->cube) picture(h.used[i], x.unit[i].cube, p.mirror); else if (i == 1 && x.array[TEXCOORD + 1].on) picture(h.used[i], x.unit[i].d2, p.light); }
+    if (p.light.image) p.lit = false;           // a room, also if the game puts its lights on it
+    p.holes = s.on.alpha && !p.mirror.image && has_holes(*h.used[0]);
+    return p.picture.image != nullptr;
+}
+static u32 array_address(const Array &a);
+static u32 type_bytes(u32 t);
+static void read_part(const Array &a, u32 from, u32 stride, u32 i, float *v) {
+    const u8 *p = at<u8>(from + i * stride);
+    v[0] = v[1] = v[2] = 0; v[3] = 1;
+    for (u32 n = 0; n < std::min(a.size, 4u); n++) switch (a.type) {
+        case 0x1406: std::memcpy(&v[n], p + n * 4, 4); break;
+        case 0x1401: v[n] = float(p[n]) / (a.normalized ? 255.0f : 1.0f); break;
+        case 0x1402: { int16_t k; std::memcpy(&k, p + n * 2, 2); v[n] = float(k) / (a.normalized ? 32767.0f : 1.0f); break; }
+        default: break;
+    }
+}
+static u32 triangles_of(u32 mode, const std::vector<u32> &in, std::vector<u32> &out) {      // lists of triangles only
+    if (mode == 4) out.assign(in.begin(), in.end() - std::ptrdiff_t(in.size() % 3));
+    else if (mode == 5 || mode == 8) { for (u32 i = 2; i < in.size(); i++) { u32 a = in[i - 2], b = in[i - 1], c = in[i]; if (a == b || b == c || a == c) continue; if (i & 1) std::swap(a, b); out.insert(out.end(), {a, b, c}); } }
+    else if (mode == 6 || mode == 9) for (u32 i = 2; i < in.size(); i++) out.insert(out.end(), {in[0], in[i - 1], in[i]});
+    else if (mode == 7) for (u32 i = 0; i + 3 < in.size(); i += 4) for (u32 j : {0, 1, 2, 0, 2, 3}) out.push_back(in[i + j]);
+    return u32(out.size());
+}
+static void scene_arrays(Context &x, const Shaders &h, const Target &t, u32 mode, u32 low_index, u32 high_index, const u32 *index, u32 count) {
+    if (mode < 4 || count < 3) return;
+    const bool program = x.s.on.vertex_program && x.program, bones = program && x.program->text.find("boneArray") != std::string::npos;
+    // Uneven surfaces are drawn more than once: with their light and nothing under them, then with what they mirror, then with the fog
+    const bool first = x.s.color.source == 1 && x.s.color.destination == 0;
+    if (program && !bones && !first) {
+        if (x.s.color.source == 0x305 && x.s.color.destination == 1 && h.used[3] && h.used[3]->cube && x.unit[3].cube.get() == h.used[3] && h.used[3]->image.view) {
+            Texture &c = *h.used[3];
+            if (!c.sampler) c.sampler = sampler(c, false);
+            rays_mirror(array_address(x.array[POSITION]), {x.unit[3].cube, &c.image, c.sampler});
+        }
+        return;                             // or water and the like, with pictures that are not colours
+    }
+    RayPiece p;
+    if (!scene_piece(x, h, t, p)) return;
+    if (program && !bones && !p.light.image) { p.lit = true; for (int i = 0; i < 3; i++) { p.ambient[i] = std::max(p.ambient[i], 0.25f); p.emission[i] = 0; } }
+    p.from = array_address(x.array[POSITION]);
+    static const int slots[] = {POSITION, NORMAL, TEXCOORD, TEXCOORD + 1, WEIGHT, SECONDARY};
+    u32 from[6] = {}, stride[6] = {};
+    u64 name = mode * 31 + count;
+    for (int i = 0; i < 6; i++) {
+        const Array &a = x.array[slots[i]];
+        if (!a.on || (i >= 4 && !bones)) continue;
+        from[i] = array_address(a);
+        if (!from[i]) continue;
+        const u32 bytes = a.size * type_bytes(a.type);
+        stride[i] = a.stride ? a.stride : bytes;
+        bool inside = false;                // of the same block of vertices as the positions
+        if (i) inside = stride[i] == stride[0] && from[i] >= from[0] && from[i] + bytes <= from[0] + stride[0];
+        if (!inside) {
+            name = hash(name, at(from[i] + low_index * stride[i]), (high_index - low_index) * stride[i] + bytes);
+        }
+    }
+    if (!from[0]) return;
+    if (index) name = hash(name, index, count * 4); else name = hash(name, &low_index, 4);
+    name ^= p.holes;
+    p.thing = name;
+    if (bones) name = hash(name, environment[16], sizeof environment[0] * 53);
+    p.shape = name;
+    if (!rays_know(name)) {
+        std::vector<RayVertex> v(high_index - low_index + 1);
+        for (u32 i = 0; i < v.size(); i++) {
+            float a[4], n[4] = {0, 0, 0, 0}, uv[4] = {}, light[4] = {};
+            read_part(x.array[POSITION], from[0], stride[0], low_index + i, a);
+            if (from[1]) read_part(x.array[NORMAL], from[1], stride[1], low_index + i, n);
+            if (from[2]) read_part(x.array[TEXCOORD], from[2], stride[2], low_index + i, uv);
+            if (from[3]) read_part(x.array[TEXCOORD + 1], from[3], stride[3], low_index + i, light);
+            if (bones && from[4] && from[5]) {      // the same as the vertex program of the game
+                float weight[4], bone[4], place[3] = {}, normal[3] = {};
+                read_part(x.array[WEIGHT], from[4], stride[4], low_index + i, weight); read_part(x.array[SECONDARY], from[5], stride[5], low_index + i, bone);
+                for (int k = 0; k < 4; k++) {
+                    if (!weight[k]) continue;
+                    const int b = std::clamp(18 + int(std::floor(bone[k] * environment[16][2])), 0, 93);
+                    for (int r = 0; r < 3; r++) {
+                        const float *e = environment[b + r];
+                        place[r] += weight[k] * (e[0] * a[0] + e[1] * a[1] + e[2] * a[2] + e[3] * a[3]);
+                        normal[r] += weight[k] * (e[0] * n[0] + e[1] * n[1] + e[2] * n[2]);
+                    }
+                }
+                std::memcpy(a, place, 12); std::memcpy(n, normal, 12);
+            }
+            RayVertex &o = v[i];
+            std::memcpy(o.at, a, 12);
+            const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            for (int k = 0; k < 3; k++) o.normal[k] = length > 0 ? i8(std::lround(n[k] / length * 127)) : i8(0);
+            o.normal[3] = 0; o.uv[0] = uv[0]; o.uv[1] = uv[1]; o.light_uv[0] = light[0]; o.light_uv[1] = light[1]; o.colour = ~0u;
+        }
+        std::vector<u32> in(count), out;
+        for (u32 i = 0; i < count; i++) in[i] = index ? index[i] - low_index : i;
+        if (!triangles_of(mode, in, out)) return;
+        rays_shape(name, std::move(v), std::move(out), p.holes, !bones);
+    }
+    rays_add(std::move(p));
+}
+
 static u32 array_address(const Array &a) {
     if (!a.buffer) return a.pointer;
     auto b = buffers.find(a.buffer);
@@ -646,9 +832,20 @@ static VkFormat array_format(const Array &a) {
     default: note("vertex data of type %x", a.type); return VK_FORMAT_R32_SFLOAT;
     }
 }
+// Before anything is drawn. False: not to be drawn, because rays make those shadows
+static bool scene_before(Context &x) {
+    if (!rays_waiting()) return true;
+    const Part p = part_of(x, *target_now(x));
+    if (p == STENCIL_SHADOW && ray_settings().shadows) return false;
+    if (p == OTHER) scene_done(x);
+    return true;
+}
 static void draw_arrays(Context &x, u32 mode, u32 low_index, u32 high_index, const u32 *index, u32 count) {
     Shaders h;
-    if (!count || !ready(x, h)) return;
+    if (!count || !target_now(x)) return;
+    if (!scene_before(x)) return;
+    if (!ready(x, h)) return;
+    if (ray_settings().quality && rays_possible() && part_of(x, *target_now(x)) == SOLID) scene_arrays(x, h, *target_now(x), mode, low_index, high_index, index, count);
     Input in[SLOTS];
     struct Group { u32 from, end, stride; } groups[SLOTS];
     int group_of[SLOTS], n = 0;
@@ -774,7 +971,7 @@ static void trim_letter(Vertex *v, float height) {
 }
 static void draw_vertices(Context &x, u32 mode, const std::vector<Vertex> &given) {     // glBegin .. glEnd
     Shaders h;
-    if (given.empty() || !ready(x, h)) return;
+    if (given.empty() || !target_now(x) || !scene_before(x) || !ready(x, h)) return;
     std::vector<Vertex> wide;
     if (mode == GL_QUADS && !x.s.on.vertex_program && widen(x, given, h.used[0], wide)) {
         // on the whole screen, whatever the part it was meant for
@@ -809,6 +1006,8 @@ static Context &cx() {
 }
 static void swap(SDL_Window *w) {
     TURN;
+    for (auto &c : contexts) if (c && c->window == w) scene_done(*c);
+    rays_end();
     Target &t = *target_of(w);
     if (int(t.game_width) == display().game_width && int(t.game_height) == display().game_height) menu_zoom = t.zoom;
     t.zoom = 1;
@@ -1402,6 +1601,7 @@ static void copy_target(Target &s, u32 target, u32 n, i32 tx, i32 ty, i32 x, i32
 }
 static void copy_screen(u32 target, u32 n, i32 tx, i32 ty, i32 x, i32 y, i32 w, i32 h) {
     if (target != GL_TEXTURE_2D && !face_of(target) && target != 0x8515) return;
+    scene_done(cx());
     if (Target *s = target_now(cx())) copy_target(*s, target, n, tx, ty, x, y, w, h);
 }
 static void win_glCopyTexImage2D(u32 target, u32 n, u32 inside, i32 x, i32 y, u32 w, u32 h, u32) {
@@ -1460,6 +1660,7 @@ static void win_glReadPixels(i32 x, i32 y, i32 w, i32 h, u32 format, u32 type, u
     Target *from_here = target_now(c);
     if (!from_here || w <= 0 || h <= 0) return;
     if (!parts || type != GL_UNSIGNED_BYTE) { note("glReadPixels of %x %x is not made", format, type); return; }
+    scene_done(c);
     Target &t = *from_here;
     blend_samples(t);
     const u32 row = (u32(w) * parts + pack_align - 1) / pack_align * pack_align;

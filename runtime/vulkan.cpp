@@ -1,6 +1,7 @@
 #ifndef KOTOR_NO_VULKAN
 #include "vulkan.hpp"
 #include "display.hpp"
+#include "rays.hpp"
 #include "window.hpp"
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -87,9 +88,19 @@ void gpu_start(SDL_Window *any) {
     use.textureCompressionBC = VK_TRUE;
     use.samplerAnisotropy = gpu.features.samplerAnisotropy; use.wideLines = gpu.features.wideLines;
     use.largePoints = gpu.features.largePoints; use.fillModeNonSolid = gpu.features.fillModeNonSolid;
-    const char *swap = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
-    VkDeviceCreateInfo d{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, nullptr, 0, 1, &queue, 0, nullptr, 1, &swap, &use};
-    check(vkCreateDevice(gpu.physical, &d, nullptr, &gpu.device), "vkCreateDevice");
+    std::vector<const char *> with{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    RayFeatures ray_features;
+    bool rays = rays_prepare(get, instance, with, ray_features);
+    use.shaderStorageImageExtendedFormats = rays;
+    VkDeviceCreateInfo d{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, rays ? &ray_features.address : nullptr, 0, 1, &queue, 0, nullptr, u32(with.size()), with.data(), &use};
+    VkResult made = vkCreateDevice(gpu.physical, &d, nullptr, &gpu.device);
+    if (made < 0 && rays) {         // then without them
+        note("no ray tracing: vkCreateDevice gives %d", made);
+        rays = false; use.shaderStorageImageExtendedFormats = VK_FALSE; d.pNext = nullptr; d.enabledExtensionCount = 1;
+        made = vkCreateDevice(gpu.physical, &d, nullptr, &gpu.device);
+    }
+    check(made, "vkCreateDevice");
+    if (rays) rays_start(get, instance);
     vkGetDeviceQueue(gpu.device, gpu.family, 0, &gpu.queue);
     note("graphics: Vulkan, %s", gpu.properties.deviceName);
 
@@ -336,7 +347,7 @@ void target_drop(SDL_Window *w) {
 void target_make(Target &t, u32 x, u32 y, u32 samples) {
     target_free(t);
     t.width = x; t.height = y; t.samples = samples; t.blended = true;
-    const VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     t.color = image_create(x, y, 1, false, VK_FORMAT_R8G8B8A8_UNORM, usage, VK_IMAGE_ASPECT_COLOR_BIT);
     if (samples > 1) t.many = image_create(x, y, 1, false, VK_FORMAT_R8G8B8A8_UNORM, usage, VK_IMAGE_ASPECT_COLOR_BIT, false, samples);
     t.depth = image_create(x, y, 1, false, gpu.depth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, false, samples);

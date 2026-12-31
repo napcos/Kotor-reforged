@@ -1,0 +1,185 @@
+// Ray tracing in the advanced graphics options of the game. The panel has six rows, made by the original from its own file;
+// ours are four more, copies of rows of that file with other words, so they look like the rest whatever file there is.
+#include "menu.hpp"
+#include "files.hpp"
+#include "rays.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <strings.h>
+
+namespace {
+// Places in the original
+constexpr u32 PANEL_TABLE = 0x7584a0, PANEL_SIZE = 0x2338, NEW = 0x6fa7e6, MAKE_PANEL = 0x6e16e0, SHOW_PANEL = 0x40bc70, SOUND = 0x40a140;
+constexpr u32 MAKE_BUTTON = 0x41c0f0, MAKE_BOX = 0x41ca30, BOX_TABLE = 0x758258, LOAD = 0x40b930, LIST_ADD = 0x671c00, ON = 0x41ab20;
+constexpr u32 STRING = 0x5e5a90, STRING_END = 0x5e5c20, STRING_SET = 0x5e5c50, STRING_WORDS = 0x5e5670, MEASURE = 0x414e90, DESCRIBE = 0x6df390, DEFAULTS = 0x6e0470, CANCEL = 0x6ddb80;
+constexpr u32 BUTTON_SIZE = 0x1c4, BOX_SIZE = 0x2b4, BUTTON_TEXT = 0x16c, BOX_STATE = 0x1c8, FLAGS = 0x44, SHOWN = 2, ENABLED = 8, DOWN = 0x4c, DESCRIPTION = 0x14c, DEFAULT_BUTTON = 0x1f88, CANCEL_BUTTON = 0x214c;
+enum { HOVER = 0, PRESS = 0x27 };
+
+enum { QUALITY, LESS, MORE, SHADOWS, MIRRORS, LIGHT, PARTS };
+struct Rows { u32 panel = 0, part[PARTS] = {}, table = 0; RaySettings before; } rows;
+const Extent *place;            // for the part that is being made
+
+// ---- Words, in the language of the game: Italian, or English
+const char *say(const char *it, const char *en) {
+    static const bool italian = [] {
+        FILE *f = fopen(host_path(".\\dialog.tlk").c_str(), "rb");
+        u32 h[3] = {};
+        const bool good = f && fread(h, 4, 3, f) == 3;
+        if (f) fclose(f);
+        return good && h[2] == 3;
+    }();
+    return italian ? it : en;
+}
+struct Words {                  // a string of the game
+    u32 at_, letters;
+    explicit Words(const std::string &s) {
+        std::string one;        // the game has one byte for a letter
+        for (size_t i = 0; i < s.size(); i++) if ((s[i] & 0xe0) == 0xc0 && i + 1 < s.size()) { one += char((s[i] & 3) << 6 | (s[i + 1] & 63)); i++; } else one += s[i];
+        letters = guest_alloc(u32(one.size()) + 1); std::memcpy(at(letters), one.c_str(), one.size() + 1);
+        at_ = guest_alloc(16);
+        call_method(guest_function(STRING), at_, letters);
+    }
+    ~Words() { call_method(guest_function(STRING_END), at_); guest_free(at_); guest_free(letters); }
+    Words(const Words &) = delete; Words &operator=(const Words &) = delete;
+};
+// By its place in the table of the object, where the functions already are the converted ones
+template <class... A> u32 method(u32 object, u32 offset, A... a) { return u32(call_method(*at<u32>(*at<u32>(object) + offset), object, a...)); }
+void write_text(u32 text, const std::string &s) {
+    { Words w(s); call_method(guest_function(STRING_SET), text, w.at_); }
+    const u32 shown = *at<u32>(text + 0x50);
+    if (!shown) return;
+    if (const u32 letters = *at<u32>(shown + 0x14)) method(letters, 0x18, u32(call_method(guest_function(STRING_WORDS), text)));
+    call_method(guest_function(MEASURE), shown);
+}
+void write(u32 part, const std::string &s) { write_text(part + BUTTON_TEXT, s); }
+void enable(u32 part, bool yes) { if (((*at<u32>(part + FLAGS) & ENABLED) != 0) != yes) method(part, 0x88, u32(yes)); }
+
+void refresh() {
+    const RaySettings &s = ray_settings();
+    const bool can = rays_possible(), on = can && s.quality;
+    const char *const names[] = {"No", say("Basso", "Low"), say("Medio", "Medium"), say("Alto", "High")};
+    write(rows.part[QUALITY], std::string("Ray tracing: ") + names[can ? s.quality : 0]);
+    auto shown = [](u32 part, bool yes) { u32 &f = *at<u32>(part + FLAGS); f = yes ? f | SHOWN : f & ~SHOWN; };
+    shown(rows.part[LESS], can && s.quality > 0); shown(rows.part[MORE], can && s.quality < 3);
+    auto box = [&](int n, int value) { u32 &f = *at<u32>(rows.part[n] + BOX_STATE); f = (f & ~1u) | u32(on && value); enable(rows.part[n], on); };
+    box(SHADOWS, s.shadows); box(MIRRORS, s.mirrors); box(LIGHT, s.around);
+}
+
+// ---- What the parts do. Each is called with the panel, and the part that was used
+int part_of(u32 part) { return int(std::find(rows.part, rows.part + PARTS, part) - rows.part); }
+void done(Guest &g) { g.eip = *at<u32>(g.esp); g.esp += 8; }
+void hover(Guest &g) {
+    const int n = part_of(at<u32>(g.esp)[1]);
+    const std::string help = !rays_possible() ? say("Il ray tracing non è disponibile: serve una scheda video che lo abbia, come GeForce RTX, Radeon RX 6000, Arc o più recenti, con i driver aggiornati.",
+                                                     "Ray tracing is not available: it needs a graphics card that has it, such as GeForce RTX, Radeon RX 6000, Arc or newer, with recent drivers.")
+        : n == SHADOWS ? say("Ombre in ray tracing: ogni cosa fa ombra, più sfumata lontano da chi la fa. Prendono il posto delle ombre del gioco.", "Ray traced shadows: everything casts a shadow, softer far from what casts it. They take the place of the shadows of the game.")
+        : n == MIRRORS ? say("Riflessi in ray tracing: pavimenti e metalli riflettono quello che c'è davvero intorno.", "Ray traced reflections: floors and metal mirror what is really around them.")
+        : n == LIGHT ? say("Luce indiretta in ray tracing: la luce rimbalza su pareti e oggetti, e gli angoli sono più scuri.", "Ray traced indirect light: light bounces off walls and objects, and corners are darker.")
+        : say("Ray tracing: ombre, riflessi e luce calcolati con raggi veri.\n\nBasso: luce e ombre a metà risoluzione.\n\nMedio: a risoluzione piena.\n\nAlto: con più raggi, più pulito ma più pesante.\n\nSe il gioco rallenta, abbassa questa opzione per prima.",
+              "Ray tracing: shadows, reflections and light made with real rays.\n\nLow: light and shadows at half the resolution.\n\nMedium: at full resolution.\n\nHigh: with more rays, cleaner but slower.\n\nIf the game slows down, lower this option first.");
+    if (n < PARTS) {
+        write_text(rows.panel + DESCRIPTION, help);
+        call_method(guest_function(DESCRIBE), rows.panel, ~0u);     // no number of a text: what is there stays
+    }
+    done(g);
+}
+void press(Guest &g) {
+    const int n = part_of(at<u32>(g.esp)[1]);
+    RaySettings s = ray_settings();
+    if (n < PARTS && *at<u32>(rows.part[n] + DOWN) && rays_possible() && (s.quality || n <= MORE)) {
+        if (n == QUALITY) s.quality = (s.quality + 1) % 4; else if (n == LESS) s.quality = std::max(s.quality - 1, 0); else if (n == MORE) s.quality = std::min(s.quality + 1, 3);
+        else if (n == SHADOWS) s.shadows = !s.shadows; else if (n == MIRRORS) s.mirrors = !s.mirrors; else s.around = !s.around;
+        ray_settings_change(s);
+        call_method(guest_function(SOUND), *at<u32>(rows.panel + 0x18), 1u);
+    }
+    if (n < PARTS) refresh();
+    done(g);
+}
+void go_on(Guest &g, u32 function) { g.eip = guest_function(function); }
+void defaults(Guest &g) { if (rows.panel) { ray_settings_change(RaySettings{}); refresh(); } go_on(g, DEFAULTS); }
+void cancel(Guest &g) { if (rows.panel) ray_settings_change(rows.before); go_on(g, CANCEL); }
+void panel_end(Guest &g) {      // the first of the functions of the panel: our parts go before it does
+    if (rows.panel == g.ecx) {
+        const u32 panel = g.ecx, table = rows.table;
+        for (u32 p : rows.part) if (p) method(p, 0, 1u);
+        *at<u32>(panel) = PANEL_TABLE;
+        guest_free(table);
+        rows = {};
+        g.ecx = panel;
+    }
+    g.eip = *at<u32>(PANEL_TABLE);
+}
+u32 address(const char *name, Handler h) { return import_dynamic(name, h); }
+void on(u32 part, u32 event, u32 function) { call_method(guest_function(ON), part, event, rows.panel, function); }
+
+// ---- Making it
+constexpr int FIRST = 90, STEP = 40, CLOSE = 30, ROWS = 6;
+void add_rows(u32 panel) {
+    rows = {}; rows.panel = panel; rows.before = ray_settings();
+    static const struct { const char *like; u32 size, make; Extent e; } kinds[PARTS] = {
+        {"BTN_TEXQUAL", BUTTON_SIZE, MAKE_BUTTON, {80, 0, 200, CLOSE}}, {"BTN_TEXQUALLEFT", BUTTON_SIZE, MAKE_BUTTON, {60, 2, 24, 25}}, {"BTN_TEXQUALRIGHT", BUTTON_SIZE, MAKE_BUTTON, {276, 2, 24, 25}},
+        {"CB_FRAMEBUFF", BOX_SIZE, MAKE_BOX, {60, CLOSE, 240, CLOSE}}, {"CB_FRAMEBUFF", BOX_SIZE, MAKE_BOX, {60, 2 * CLOSE, 240, CLOSE}}, {"CB_FRAMEBUFF", BOX_SIZE, MAKE_BOX, {60, 3 * CLOSE, 240, CLOSE}}};
+    for (int i = 0; i < PARTS; i++) {
+        const u32 p = u32(call(guest_function(NEW), kinds[i].size));
+        std::memset(at(p), 0, kinds[i].size);
+        call_method(guest_function(kinds[i].make), p);
+        if (kinds[i].make == MAKE_BOX) *at<u32>(p) = BOX_TABLE;
+        Extent e = kinds[i].e;
+        e.top += FIRST + ROWS * CLOSE;
+        place = &e;
+        { Words name(kinds[i].like); call_method(guest_function(LOAD), panel, p, name.at_, 0u); }
+        place = nullptr;
+        *at<u32>(p + 0x50) = *at<u32>(panel + 0x24);        // its own number, the next one
+        call_method(guest_function(LIST_ADD), panel + 0x20, p);
+        rows.part[i] = p;
+    }
+    rows.table = guest_alloc(0x100);        // the functions of this panel, with our own end
+    std::memcpy(at(rows.table), at(PANEL_TABLE), 0x100);
+    *at<u32>(rows.table) = address("menu_end", panel_end);
+    *at<u32>(panel) = rows.table;
+}
+// Closes the file of a panel, when all its parts have been made
+void panel_loaded(Guest &g) {
+    const u32 panel = g.ecx;
+    if (*at<u32>(panel + FLAGS) & 2) {
+        if (*at<u32>(panel) == PANEL_TABLE && !rows.panel) add_rows(panel);
+        const u32 file = *at<u32>(panel + 0x2c);
+        call_method(guest_function(0x409b80), file);
+        if (file) method(file, 0, 1u);
+        *at<u32>(panel + 0x2c) = 0; *at<u32>(panel + FLAGS) &= ~2u;
+        g.ecx = panel;
+        go_on(g, 0x40a890);
+        return;
+    }
+    g.eip = *at<u32>(g.esp); g.esp += 4;
+}
+// The button that opens the advanced options was pressed
+void open_panel(Guest &g) {
+    const u32 self = g.ecx;
+    if (*at<u32>(at<u32>(g.esp)[1] + DOWN)) {
+        const u32 panel = u32(call(guest_function(NEW), PANEL_SIZE)), manager = *at<u32>(self + 0x18);
+        call_method(guest_function(MAKE_PANEL), panel, manager, self);
+        if (rows.panel == panel) {
+            write(rows.part[SHADOWS], say("Ombre RT", "RT shadows")); write(rows.part[MIRRORS], say("Riflessi RT", "RT reflections")); write(rows.part[LIGHT], say("Luce indiretta RT", "RT indirect light"));
+            for (int i = 0; i < PARTS; i++) { on(rows.part[i], HOVER, address("menu_hover", hover)); on(rows.part[i], PRESS, address("menu_press", press)); }
+            on(panel + DEFAULT_BUTTON, PRESS, address("menu_defaults", defaults)); on(panel + CANCEL_BUTTON, PRESS, address("menu_cancel", cancel));
+            refresh();
+        }
+        call_method(guest_function(SHOW_PANEL), manager, panel, 3u, 1u);
+    }
+    done(g);
+}
+const Replacement list[] = { {0x40b8f0, "menu_loaded", panel_loaded}, {0x6e2cf0, "menu_open", open_panel} };
+Replacements replacements(list, std::size(list));
+}
+
+void menu_extent(const char *panel, Extent &e) {
+    if (strncasecmp(panel, "optgraphicsadv", 16)) return;
+    if (place) { e = *place; return; }
+    // The rows of the original move closer to each other
+    if (e.top < FIRST || e.top >= FIRST + ROWS * STEP || e.left + e.width > 310) return;
+    const int row = (e.top - FIRST) / STEP;
+    if (e.height > CLOSE) e.height = CLOSE;
+    e.top = FIRST + row * CLOSE + (CLOSE - e.height) / 2;
+}
