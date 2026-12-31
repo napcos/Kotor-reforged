@@ -16,7 +16,7 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 `kotor-reforged` opens on a launcher, in English and Italian, for mouse, keyboard or controller:
 
 - **Game**: finds the folder of the game (GOG or Steam) or asks for it, and chooses the language of the launcher.
-- **Video**: aspect ratio (the one of the screen, 16:9, 16:10 or 21:9) and its resolutions, full screen, size of text and icons, shadows, ambient occlusion, ray tracing, antialiasing, anisotropic filtering, V-Sync, effects, shadows, grass, textures, brightness.
+- **Video**: aspect ratio (the one of the screen, 16:9, 16:10 or 21:9) and its resolutions, full screen, new or original interface, size of text and icons, shadows, ambient occlusion, ray tracing, antialiasing, anisotropic filtering, V-Sync, effects, shadows, grass, textures, brightness.
 - **Sound**: the echo of rooms.
 - **Controller**: PlayStation, Xbox or Steam button names, sticks, camera, and a command for every button.
 - **Mods**: installs, turns off and deletes [mods](#mods).
@@ -30,7 +30,8 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 - The advanced graphics options of the game: antialiasing 2x and 4x, frame buffer effects, soft shadows.
 - [Soft shadows and ambient occlusion](#shadows-and-ambient-occlusion), on every graphics card.
 - [Ray tracing](#ray-tracing), on graphics cards that have it: shadows, reflections and indirect light.
-- A smaller interface during play, with a size of your choice, and sharp text at high resolutions.
+- [A new interface](#the-new-interface): during play, menus, conversations, notices, portraits, and a main menu with a live scene. The original one can be chosen instead.
+- Interface during play with a size of your choice, and sharp text at high resolutions.
 - A new logo in the main menu and, if you add one, a sharp wide picture at the start.
 - The [launcher](#the-launcher) above, and support for [RecompLauncher](#recomplauncher).
 - Controllers: PlayStation, Xbox and all the others that SDL knows. Sticks drive the analog movement and camera that the PC game kept from the Xbox, menus and dialogues work without a mouse, and every button can be changed.
@@ -52,6 +53,7 @@ The game is playable. Tested with the GOG 1.03 executable:
 - **Steam and GOG**: the program plays with the files of either. It never reads the original `swkotor.exe`, so the encrypted one of Steam is no obstacle and is left as it is. Only *making* `kotor.img` needs the GOG 1.03 executable, because the encrypted one cannot be converted.
 - **Ray tracing**: on a real graphics card (a laptop with Linux) it runs at 50 to 60 frames a second at 1920x1080. Tested in about ten areas with software Vulkan, at all its levels and with antialiasing.
 - **Shadows and ambient occlusion**: tested with software Vulkan only, on the Endar Spire, Taris, Dantooine and Manaan, at all their levels, with antialiasing and next to ray tracing. How fast they are on a real graphics card is not known yet.
+- **New interface**: tested on Linux with software Vulkan, at 16:9, 21:9 and 4:3 and with a pretended controller; on Windows only in Wine, up to the main menu. At 4:3 the options cover a part of Malak. Not seen yet: a party of three, and a character with Force powers.
 - **Antialiasing**: seen at 4x. 2x follows the same path, but the software Vulkan used for the tests does not have it.
 
 ## Running
@@ -101,6 +103,18 @@ Under RecompLauncher, which updates by itself, this is off. A program compiled b
 | `--data FOLDER` | keeps `kotor.img`, the logs and our own notes in that folder. The variable `RECOMPLAUNCHER_DATA` does the same |
 | `--prepare` | with `--game`, makes `kotor.img` without a window and ends. It writes lines such as `progress 0.45 Converting swkotor.exe`. Codes: 0 done, 13 encrypted `swkotor.exe` of Steam, 14 not the one of GOG 1.03, 15 no game in the folder, 1 other errors |
 | `--program FILE` | with `--prepare`, a `swkotor.exe` that is not in the folder of the game |
+
+### The new interface
+
+It is on at first. Its pictures are drawn by the program, and the 3D parts use the models of your copy of the game:
+
+- **Main menu**: Darth Malak on the bridge of the Leviathan, with Taris behind him, drawn live. The options and the list of movies open over the same scene.
+- **During play**: health, companions, targets and actions in a new look. With a controller in use, its buttons are shown on the screen.
+- **Menus**: all in the same look. Those opened while playing let the blurred game show behind them.
+- **Conversations**: in one box at the bottom, without the black bars.
+- **Portraits**: drawn from the 3D models of the characters, dark side included. They are made at the first start, which takes a few seconds more, and again when `override` changes.
+
+The loading screen, computers, pazaak and the galaxy map are still the original ones. `Hud=0` and `Menus=0` in the [settings](#settings), also in the launcher, bring back the original interface.
 
 ### Shadows and ambient occlusion
 
