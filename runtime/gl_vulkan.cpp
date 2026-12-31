@@ -1644,6 +1644,57 @@ static void win_glCopyTexImage2D(u32 target, u32 n, u32 inside, i32 x, i32 y, u3
     copy_screen(target, n, 0, 0, x, y, i32(w), i32(h));
 }
 static void win_glCopyTexSubImage2D(u32 target, u32 n, i32 tx, i32 ty, i32 x, i32 y, i32 w, i32 h) { TURN; if (n <= 14) copy_screen(target, n, tx, ty, x, y, w, h); }
+// The game as it was seen last, without its interface: behind the menus. Kept a few times in a second, not in every picture
+static std::shared_ptr<Texture> play;
+void play_keep() {
+    TURN;
+    static u32 last;
+    const u32 t = SDL_GetTicks();
+    if (!now || !now->window || now->pbuffer || (play && t - last < 100)) return;
+    Target *s = target_now(*now);
+    if (!s) return;
+    last = t;
+    if (!play) { play = std::make_shared<Texture>(); play->base = RGB; }
+    if (Texture::Level &l = play->level[0][0]; l.width != s->game_width || l.height != s->game_height) define(*play, 0, 0, s->game_width, s->game_height, VK_FORMAT_R8G8B8A8_UNORM, true);
+    const auto old = bound_texture(GL_TEXTURE_2D);
+    bound_texture(GL_TEXTURE_2D) = play;
+    copy_screen(GL_TEXTURE_2D, 0, 0, 0, 0, 0, i32(s->game_width), i32(s->game_height));
+    bound_texture(GL_TEXTURE_2D) = old;
+}
+void play_forget() { TURN; play.reset(); }
+void play_show() {              // on the whole screen, dark and not sharp
+    TURN;
+    if (!now || !now->window || now->pbuffer || !play || play->level[0][0].width != target_of(now->window)->game_width) return;
+    Context &x = *now;
+    Target &t = *target_of(x.window);
+    const State state = x.s;
+    const float zoom = t.zoom, high = float(t.game_height);
+    const TextureUnit unit = x.unit[0];
+    std::vector<Vertex> waiting;
+    std::swap(waiting, x.vertices);
+    x.modelview.emplace_back(); x.projection.emplace_back(); x.texture[0].emplace_back();
+    x.s = State(); x.s.viewport[2] = i32(t.game_width); x.s.viewport[3] = i32(t.game_height); x.s.on.blend = true; x.s.color.source = 0x302; x.s.color.destination = 0x303; x.s.depth.write = false; t.zoom = 1;
+    x.unit[0] = TextureUnit(); x.unit[0].d1 = texture_zero[0]; x.unit[0].cube = texture_zero[1]; x.unit[0].d2 = play;
+    x.changed = true;
+    auto sheet = [&](float dx, float dy, const float (&c)[4]) {
+        std::vector<Vertex> v(4);
+        for (int i = 0; i < 4; i++) {
+            const float a = i == 1 || i == 2, b = i > 1;
+            Vertex &p = v[size_t(i)]; std::memset(&p, 0, sizeof p);
+            p.v[0][0] = a * 2 - 1; p.v[0][1] = b * 2 - 1; p.v[0][3] = 1; p.v[1][2] = 1; std::memcpy(p.v[2], c, 16); p.v[3][0] = a + dx; p.v[3][1] = b + dy; p.v[3][3] = 1;
+        }
+        draw_vertices(x, GL_QUADS, v);
+    };
+    x.s.on.d2[0] = true;
+    for (int i = 0; i < 20; i++) {          // the mean of twenty copies around their place
+        const float a = float(i) * 2.399963f, far = std::sqrt(float(i) / 20) * 0.007f;
+        sheet(std::cos(a) * far * high / float(t.game_width), std::sin(a) * far, {1, 1, 1, 1 / float(i + 1)});
+    }
+    x.s.on.d2[0] = false; x.changed = true;
+    sheet(0, 0, {0.012f, 0.022f, 0.040f, 0.55f});
+    x.s = state; x.unit[0] = unit; t.zoom = zoom; x.modelview.pop_back(); x.projection.pop_back(); x.texture[0].pop_back(); x.changed = true;
+    std::swap(waiting, x.vertices);
+}
 static void win_glPixelStorei(u32 what, u32 v) {
     switch (what) {
     case GL_UNPACK_ALIGNMENT: unpack_align = v; break; case GL_UNPACK_ROW_LENGTH: unpack_row = v; break; case GL_UNPACK_SKIP_ROWS: unpack_skip_rows = v; break;

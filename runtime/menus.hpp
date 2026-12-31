@@ -14,3 +14,8 @@ MenuSpace menu_space();
 void menus_draw(const std::string &folder, float scale);
 const std::set<std::pair<int, int>> &menu_buttons();         // the sizes of the buttons in the panels made so far
 std::string menu_button(int width, int height, bool lit);   // the name of their picture
+
+// gl_vulkan.cpp: what is behind the menus that are opened during play
+void play_keep();                               // the picture is as it is now
+void play_show();
+void play_forget();

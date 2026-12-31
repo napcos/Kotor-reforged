@@ -5,7 +5,7 @@
 #include "menus.hpp"
 
 namespace {
-constexpr Color FILL{0.035f, 0.055f, 0.085f, 0.88f}, INNER{0.02f, 0.03f, 0.05f, 0.9f}, EDGE{0.13f, 0.24f, 0.36f}, BRIGHT{0.25f, 0.68f, 1.0f}, LIT{0.08f, 0.27f, 0.44f, 0.95f}, PALE{0.90f, 0.95f, 1.0f}, SOFT{0.42f, 0.60f, 0.78f};
+constexpr Color FILL{0.035f, 0.055f, 0.085f, 0.88f}, INNER{0.02f, 0.03f, 0.05f, 0.9f}, EDGE{0.13f, 0.24f, 0.36f}, BRIGHT{0.25f, 0.68f, 1.0f}, LIT{0.08f, 0.27f, 0.44f, 0.95f}, PALE{0.90f, 0.95f, 1.0f}, SOFT{0.42f, 0.60f, 0.78f}, NOTICE{0.03f, 0.05f, 0.08f, 0.97f};
 // A frame is a corner (above on the left), an edge (above) and what is inside: the game turns them for the other sides
 void frame_parts(const std::string &folder, const std::string &c, const std::string &e, const std::string &f, Color fill, Color edge, float size, float s, float thick = 1.2f, float inset = 0) {
     const float in = inset + thick / 2 + 0.2f;
@@ -36,8 +36,8 @@ void menus_draw(const std::string &folder, float s) {
     frame_parts(folder, "invent1", "invent2", "", faint(PALE, 0), faint(PALE, 0.55f), 14, s, 1.2f, 3); frame_parts(folder, "invent3", "invent4", "", faint(PALE, 0), PALE, 14, s, 1.5f, 3);
     frame_parts(folder, "border2a", "border1a", "", faint(EDGE, 0), EDGE, 4, s, 1); frame_parts(folder, "border2c", "border1c", "", faint(PALE, 0), PALE, 4, s, 1);
     frame_parts(folder, "boxline5", "boxline6", "", faint(BRIGHT, 0.12f), BRIGHT, 6, s, 1.8f); frame_parts(folder, "boxline7", "boxline8", "", faint(EDGE, 0), SOFT, 6, s, 1.8f);
-    frame_parts(folder, "confirm5", "confirm6", "dialog3", {0.03f, 0.05f, 0.08f, 0.96f}, BRIGHT, 16, s, 1.4f, 1);
-    frame_parts(folder, "confirm1", "confirm2", "dialog2", {0.03f, 0.05f, 0.08f, 0.96f}, BRIGHT, 16, s, 1.4f, 1);
+    frame_parts(folder, "confirm5", "confirm6", "dialog3", NOTICE, SOFT, 16, s, 1.1f, 1);
+    frame_parts(folder, "confirm1", "confirm2", "dialog2", NOTICE, SOFT, 16, s, 1.1f, 1);
     auto flat = [&](const char *name, Color k) { Picture p(8, 8, 1); p.shape(k, [](Point) { return -9.f; }); p.save(folder, name); };
     flat("lbl_wupgradeb1", INNER); flat("lbl_wupgradeb2", INNER);
     flat("bluefill", SOFT); flat("dialog", {0.03f, 0.05f, 0.08f, 0.97f});
@@ -79,6 +79,18 @@ void menus_draw(const std::string &folder, float s) {
         if (yes) p.shape(PALE, [](Point q) { return std::min(line(q, {11, 16.5f}, {14.7f, 20.2f}, 1.4f), line(q, {14.7f, 20.2f}, {21.2f, 12.2f}, 1.4f)); });
         p.save(folder, yes ? "i_checkbox02" : "i_checkbox01");
     }
+    // What has just happened: a quest, money, experience, the two sides, an object received or given; and a way to another place
+    static const Icon news[] = {
+        [](Point q) { return menu_icons[5](q); },
+        [](Point q) { return std::min({ring(circle(q, 12, 12, 8.5f), 0.9f), box(q, 11.1f, 7.5f, 1.8f, 9, 0.9f), ring(box(q, 9, 9.2f, 6, 5.6f, 2), 0.7f)}); },
+        [](Point q) { return menu_icons[3](q); },
+        [](Point q) { return std::max(circle(q, 12, 12, 8.5f), -circle(q, 15.5f, 9.5f, 6.5f)); },
+        [](Point q) { float d = circle(q, 12, 12, 4.4f); for (int i = 0; i < 8; i++) { const float a = float(i) * 0.7853982f; d = std::min(d, line(q, {12 + 7 * std::cos(a), 12 + 7 * std::sin(a)}, {12 + 9.2f * std::cos(a), 12 + 9.2f * std::sin(a)}, 0.8f)); } return d; },
+        [](Point q) { return std::min({line(q, {12, 4}, {12, 13.5f}, 1), line(q, {8, 10}, {12, 14}, 1), line(q, {16, 10}, {12, 14}, 1), line(q, {4.5f, 14}, {4.5f, 19}, 1), line(q, {4.5f, 19}, {19.5f, 19}, 1), line(q, {19.5f, 19}, {19.5f, 14}, 1)}); },
+        [](Point q) { return std::min({line(q, {12, 4}, {12, 14}, 1), line(q, {8, 8}, {12, 4}, 1), line(q, {16, 8}, {12, 4}, 1), line(q, {4.5f, 14}, {4.5f, 19}, 1), line(q, {4.5f, 19}, {19.5f, 19}, 1), line(q, {19.5f, 19}, {19.5f, 14}, 1)}); },
+        [](Point q) { return std::min({line(q, {13, 4}, {19, 4}, 1), line(q, {19, 4}, {19, 20}, 1), line(q, {19, 20}, {13, 20}, 1), line(q, {4, 12}, {14, 12}, 1), line(q, {10, 8}, {14, 12}, 1), line(q, {10, 16}, {14, 12}, 1)}); }};
+    static const struct { const char *name; Color k; } told[] = {{"lbl_iquest", BRIGHT}, {"lbl_icredits", {0.98f, 0.80f, 0.36f}}, {"lbl_iplotxp", BRIGHT}, {"lbl_idside", {0.95f, 0.30f, 0.26f}}, {"lbl_ilside", {0.55f, 0.85f, 1}}, {"lbl_ireceive", BRIGHT}, {"lbl_itaken", SOFT}, {"lbl_dindicon", BRIGHT}};
+    for (size_t i = 0; i < std::size(told); i++) { Picture p(32, 32, s); draw_icon(p, news[i], told[i].k, 2, 2, 28); p.save(folder, told[i].name); }
     static const char *const names[8] = {"equ", "inv", "cha", "abi", "msg", "jou", "map", "opt"};
     for (int i = 0; i < 8; i++) for (int lit = 0; lit < 2; lit++) {
         Picture p(60, 40, s);
