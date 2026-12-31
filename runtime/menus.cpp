@@ -288,7 +288,7 @@ void recolor(Struct &s) {
 // The other panels as large as a menu keep their places. The picture behind them has frames and lines of the original: ours
 // is a plain sheet around the controls, and the buttons and lists that had their frame only in that picture get their own
 bool same(const std::string &n, std::initializer_list<const char *> list) { return std::any_of(list.begin(), list.end(), [&](const char *s) { return n == s; }); }
-bool special(const std::string &n) { return n.rfind("pazaak", 0) == 0 || same(n, {"computer", "computercamera", "galaxymap", "loadscreen", "startscreen", "splashscreen", "ntscpat", "credits", "fade", "titlemovie", "areatransition", "debug", "barkbubble"}); }
+bool special(const std::string &n) { return n.rfind("pazaak", 0) == 0 || same(n, {"computer", "computercamera", "galaxymap", "loadscreen", "startscreen", "splashscreen", "ntscpat", "credits", "fade", "areatransition", "debug", "barkbubble"}); }
 void plain(Struct &top, const std::string &name) {
     gff::Field *f = top.find("CONTROLS"); Struct *e = top.part("EXTENT");
     if (!f || !e) return;
@@ -324,6 +324,7 @@ void plain(Struct &top, const std::string &name) {
 }
 bool in_play(const std::string &n) { return n.rfind("mipc", 0) == 0 || n.rfind("mi8x6", 0) == 0 || n == "maininterface" || n.rfind("tooltip", 0) == 0; }
 
+bool from_title(const std::string &n) { return n.rfind("opt", 0) == 0 || same(n, {"titlemovie", "saveload"}); }        // opened from the main menu
 std::map<std::string, int> frame_counts;                 // of ours in each file
 void make_panels(const std::string &folder) {
     int changed = 0;
@@ -365,6 +366,7 @@ void text_lines(Guest &g) {
 
 // ---- The frames
 constexpr u32 NEW = 0x6fa7e6, MAKE_LABEL = 0x41acd0, LOAD = 0x40b930, STRING = 0x5e5a90, STRING_END = 0x5e5c20;
+std::set<u32> at_left;                                  // panels that stand where the box of the main menu was, when it is behind them
 std::map<u32, std::vector<u32>> frames_of;              // by panel. The game does not know that they are ours to delete: done when another panel comes to the same place
 }
 
@@ -400,6 +402,7 @@ void menus_loaded(u32 panel, const char *name) {
     }
     std::string low = name;
     for (char &c : low) if (c >= 'A' && c <= 'Z') c = char(c + 32);
+    if (from_title(low)) at_left.insert(panel); else at_left.erase(panel);
     const auto count = frame_counts.find(low);
     if (count == frame_counts.end()) return;
     std::vector<u32> made;
@@ -423,6 +426,10 @@ void menus_loaded(u32 panel, const char *name) {
 namespace {
 void go_back(Guest &g, u32 words) { g.eip = *at<u32>(g.esp); g.esp += 4 + 4 * words; }
 constexpr u32 TABS = 0x750148, MAIN_MENU = 0x752f70;
+u32 main_menu_of(u32 screen) {          // while it is open, also under another panel
+    for (i32 i = 0; i < *at<i32>(screen + 0x8c); i++) if (const u32 p = at<u32>(*at<u32>(screen + 0x88))[i]; p && *at<u32>(p) == MAIN_MENU) return p;
+    return 0;
+}
 // Where a panel is on the screen: as its file says, in the middle, or as in a menu of 640x480 in the middle. Our tabs: in a menu of ours
 void panel_place(Guest &g) {
     const u32 p = g.ecx;
@@ -439,18 +446,24 @@ void panel_place(Guest &g) {
         if (flags & 0x20) e.left += (w - 640) / 2;
         if (flags & 0x40) e.top += (h - 480) / 2;
     }
+    if (at_left.count(p) && e.width < w && main_menu_of(*at<u32>(p + 0x18))) {
+        const auto f = frames_of.find(p);
+        const i32 inside = f == frames_of.end() || f->second.empty() ? 0 : at<Extent>(f->second[0] + 4)->left, room = menu_space().width;
+        flags |= 1; e.left = std::min(e.left, (w - room) / 2 + room / 16 - inside);
+    }     // so that Malak is seen
     go_back(g, 1);
 }
 // Draws a panel: what is behind, our frames, and its controls
 void panel_draw(Guest &g) {
     const u32 p = g.ecx, how = at<u32>(g.esp)[1];
-    if (*at<u32>(p) == MAIN_MENU) title_frame();
     const bool talk = menus_on() && is_talk(p);
     int only = 1000;                    // of our frames
     if (talk && !talk_draw(p, only)) { go_back(g, 1); return; }
     const Extent &e = *at<Extent>(p + 4);
     const u32 screen = *at<u32>(p + 0x18);
-    if (*at<u32>(p + 0x44) & 0x80 && e.left >= 0 && e.top >= 0 && e.height > 0 && e.width > 0 && e.left + e.width <= *at<short>(screen + 0x6c) && e.top + e.height <= *at<short>(screen + 0x6e)) {
+    const bool title = menus_on() && *at<u32>(p) == MAIN_MENU, under = title && !(*at<u32>(p + 0x44) & 0x80);      // under another panel: only its scene is drawn
+    if (title) title_frame();
+    if ((*at<u32>(p + 0x44) & 0x80 || under) && e.left >= 0 && e.top >= 0 && e.height > 0 && e.width > 0 && e.left + e.width <= *at<short>(screen + 0x6c) && e.top + e.height <= *at<short>(screen + 0x6e)) {
         const u32 count = *at<u32>(p + 0x24);
         const u32 room = guest_alloc(16);
         call_method(guest_function(0x40aa00), p, room);
@@ -461,10 +474,10 @@ void panel_draw(Guest &g) {
             auto draw = [&](u32 c) { call_method(at<u32>(*at<u32>(c))[0x38 / 4], c, how); };
             const u32 back = *at<u32>(p + 0x5c);
             call_method(at<u32>(*at<u32>(back))[0xc / 4], back, how);
-            const u32 scene = *at<u32>(p) == MAIN_MENU ? p + 0x360 : 0;         // behind our frames
+            const u32 scene = title ? p + 0x360 : 0;         // behind our frames
             if (scene) draw(scene);
-            if (const auto f = frames_of.find(p); f != frames_of.end()) for (u32 c : f->second) if (only-- > 0) draw(c);
-            for (i32 i = 0; i < i32(count); i++) { const u32 c = at<u32>(*at<u32>(p + 0x20))[i]; if (c && c != scene && *at<u32>(c + 0x44) & 2) draw(c); }
+            if (const auto f = frames_of.find(p); !under && f != frames_of.end()) for (u32 c : f->second) if (only-- > 0) draw(c);
+            for (i32 i = 0; !under && i < i32(count); i++) { const u32 c = at<u32>(*at<u32>(p + 0x20))[i]; if (c && c != scene && *at<u32>(c + 0x44) & 2) draw(c); }
             call(guest_function(0x459580));
         }
         call(guest_function(0x4592b0));

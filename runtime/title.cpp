@@ -74,10 +74,12 @@ void title_frame() {
     if (!title.camera) return;
     const float t = float(SDL_GetTicks() - title.started) / 1000;
     const float sway = std::sin(t * 0.13f), rise = std::sin(t * 0.09f + 1);
-    // In this animation he crosses his arms, looks around and lets them down: go back and forth through its middle
+    // In this animation he crosses his arms, looks to his right and his left, and lets them down. Go back and forth in its
+    // middle, mostly at the moment when he looks at the player
     if (i32(*at<u32>(title.model + ANIMATIONS + 4)) > 0) {
         float *a = at<float>(at<u32>(*at<u32>(title.model + ANIMATIONS))[0]);
-        a[3] = a[4] = 3.5f - 1.6f * std::cos(t * 0.45f);         // the seconds it is at, and goes to
+        const float s = std::sin(t * 0.3f);
+        a[3] = a[4] = 3.05f + (s > 0 ? 1.6f : 1.0f) * s * s * s * s * s + 0.05f * std::sin(t * 1.3f);         // the seconds it is at, and goes to
     }
     // On a narrow screen the box of the menu takes more of the picture: look further to the right
     const Display &d = display();
