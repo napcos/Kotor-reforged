@@ -405,9 +405,9 @@ void browser_open(const KnownMod *k) {
     message.clear();
     open_page(k->mirrors);
 }
-// The page of the mirrors, in this window; the player presses one, and here is how the download goes
+// The file of a mod at its known address, or else the page of the mirrors, in this window, where the player presses one. Here is how the download goes
 struct Site {
-    const KnownMod *mod = nullptr; Talk talk; bool loaded = false, inside = false; std::string problem, name; Box shown{};
+    const KnownMod *mod = nullptr; Talk talk; bool direct = false, loaded = false, inside = false, busy = false; FILE *log = nullptr; std::string problem, name; Box shown{};
     bool downloading = false; u64 got = 0, size = 0; std::deque<std::pair<u32, u64>> past;      // of the last seconds, for the speed
 } site;
 fs::path download_place(const KnownMod *k) { return fs::path(folder) / "kotor-reforged-mods" / "download" / k->id; }
@@ -425,16 +425,25 @@ void site_close() {
     const KnownMod *k = std::exchange(site.mod, nullptr);
     if (site.downloading) site.talk.tell("cancel");
     site.talk.end();
+    if (site.log) fclose(std::exchange(site.log, nullptr));
     if (k) download_place_clean(k);
 }
-void site_open(const KnownMod *k) {
+void site_open(const KnownMod *k, bool page = false) {      // `page`: not from the known address
     message.clear();
     std::error_code e;
     fs::create_directories(download_place(k), e);
     if (!fs::is_directory(download_place(k), e)) { fail(say("Non riesco a scrivere nella cartella del gioco.", "The game folder cannot be written.")); return; }
     download_place_clean(k, true); fs::create_directories(download_place(k), e);
     waiting = {};
-    site.mod = k; site.loaded = site.downloading = false; site.problem.clear(); site.shown = site_box();
+    site.mod = k; site.loaded = site.downloading = false; site.busy = true;
+    if ((site.log = fopen((user_place() + "download.log").c_str(), page ? "a" : "w"))) fprintf(site.log, "KOTOR Reforged %s, %s\n", VERSION, page ? "page" : "file");
+    site.problem.clear(); site.shown = site_box();
+    const char *other = getenv("KOTOR_MOD_FILE"), *file = other ? other : k->file;     // the variables are for tests
+    if ((site.direct = !page && file)) {
+        site.inside = false;
+        if (!site.talk.start({own_program(), "--fetch", file, download_place(k).string(), "ModDB"})) { site_close(); site_open(k, true); }
+        return;
+    }
     const std::string number = window_number(window), place = site_place();
     site.inside = number != "0";
     const char *test = getenv("KOTOR_MIRRORS");
@@ -450,6 +459,8 @@ void site_look() {
     while (site.mod && site.talk.hear(l)) {
         const size_t cut = std::min(l.find(' '), l.size());
         const std::string word = l.substr(0, cut), rest = cut < l.size() ? l.substr(cut + 1) : "";
+        if (site.log && word != "got") { fprintf(site.log, "%u %s\n", SDL_GetTicks(), l.c_str()); fflush(site.log); }
+        if (word == "going") site.busy = true; else if (word != "got" && word != "went" && word != "type" && word != "window") site.busy = false;
         if (word == "none") {
             site_close(); browser_open(k);
 #ifdef _WIN32
@@ -459,6 +470,7 @@ void site_look() {
 #endif
             bad = false;
         } else if (word == "loaded") { site.loaded = true; site.problem.clear(); }
+        else if (word == "broken" && site.direct) { site_close(); site_open(k, true); }         // the address is no longer good: the player chooses
         else if (word == "broken") { site.problem = rest; site.talk.tell("hide"); }
         else if (word == "open" && (!rest.compare(0, 8, "https://") || !rest.compare(0, 7, "http://"))) open_page(rest.c_str());
         else if (word == "start") {
@@ -484,7 +496,10 @@ void site_look() {
             if (e) fail(say("Non riesco a scrivere nella cartella del gioco.", "The game folder cannot be written.")); else install_begin(file.string(), k, true);
         }
     }
-    if (site.mod && site.talk.over()) { site_close(); if (site.inside) { browser_open(k); message = say("La pagina nel launcher si è chiusa: uso il tuo browser.", "The page in the launcher closed: using your browser."); bad = false; } }
+    if (site.mod && site.direct && site.talk.over()) {      // it ends by itself after a problem
+        if (site.problem.empty()) site.problem = say("Il download si è interrotto prima della fine.", "The download stopped before the end.");
+        site.downloading = false;
+    } else if (site.mod && site.talk.over()) { site_close(); if (site.inside) { browser_open(k); message = say("La pagina nel launcher si è chiusa: uso il tuo browser.", "The page in the launcher closed: using your browser."); bad = false; } }
     const u32 now = SDL_GetTicks();
     if (site.downloading && (site.past.empty() || now - site.past.back().first >= 250)) { site.past.push_back({now, site.got}); while (site.past.size() > 2 && now - site.past.front().first > 4000) site.past.pop_front(); }
 }
@@ -492,6 +507,7 @@ void install_unread() {         // what we downloaded is not a mod: it must not 
     if (installing.erase && installing.archive.find("kotor-reforged-mods") != std::string::npos) for (const KnownMod &k : known_mods) if (installing.id == k.id) download_place_clean(&k, true);
 }
 void site_mirror() {            // another one: back to the page
+    if (site.direct) { const KnownMod *k = site.mod; const bool again = !site.downloading; site_close(); site_open(k, !again); return; }
     if (site.downloading) site.talk.tell("cancel");
     site.downloading = false;
     if (!site.problem.empty() && !site.loaded) { const KnownMod *k = site.mod; site_close(); site_open(k); return; }
@@ -504,7 +520,7 @@ void download_begin(const KnownMod *k) {
     for (auto i = fs::directory_iterator(download_place(k), e); !e && i != fs::directory_iterator(); i.increment(e)) if (is_archive(i->path().string())) there = i->path().string();      // it could not be installed the last time
     if (there.empty()) for (const auto &[f, n] : downloads()) if (n && is_archive(f) && k->is_file(lower(name_of(f)))) there = f;
     if (there.empty()) { site_open(k); return; }
-    popup = {true, name_of(there), {say("È già nei download: installa questo", "Already downloaded: install this one"), say("Apri la pagina e scarica di nuovo", "Open the page and download again")}, 0, 0,
+    popup = {true, name_of(there), {say("È già nei download: installa questo", "Already downloaded: install this one"), say("Scarica di nuovo", "Download again")}, 0, 0,
              [=](int i) { if (i) site_open(k); else install_begin(there, k, true); }};
 }
 void downloads_look() {             // once a second, while the browser downloads
@@ -760,14 +776,14 @@ void site_draw(float mx, float my) {
     button(say("Annulla", "Cancel"), site_close);
     button(say("Usa il browser", "Use the browser"), [] { const KnownMod *k = site.mod; site_close(); browser_open(k); });
     if (site.downloading || !site.problem.empty()) button(site.downloading ? say("Cambia mirror", "Change mirror") : say("Riprova", "Try again"), site_mirror);
-    else button(say("Indietro", "Back"), [] { site.talk.tell("back"); });
+    else if (!site.direct) button(say("Indietro", "Back"), [] { site.talk.tell("back"); });
     const Box page = site.shown;
     shape(page, 0, {10, 16, 30, 235});
     if (!site.downloading) {
         const float x = w / 2, y = page.y + page.h / 2;
         if (!site.problem.empty()) { text(say("Non ci sono riuscito", "It did not work"), x, y - 20, 28, GOLD, true, MIDDLE); text(shortened(site.problem, 18, page.w - 60), x, y + 18, 18, RED, false, MIDDLE); }
-        else text(site.loaded && !site.inside ? say("La pagina è in un'altra finestra", "The page is in another window") : say("Apro la pagina...", "Opening the page..."), x, y, 24, DIM, false, MIDDLE);
-        text(say("Premi un mirror: il download parte qui, e la mod si installa da sola.", "Press a mirror: the download starts here, and the mod is installed by itself."), 24, h - 27, 18, PALE);
+        else text(site.loaded && !site.inside ? say("La pagina è in un'altra finestra", "The page is in another window") : site.direct ? say("Mi collego a ModDB...", "Connecting to ModDB...") : say("Apro la pagina...", "Opening the page..."), x, y, 24, DIM, false, MIDDLE);
+        if (!site.direct) text(site.busy && site.loaded ? say("Il sito sta rispondendo...", "The site is answering...") : say("Premi un mirror: il download parte qui, e la mod si installa da sola.", "Press a mirror: the download starts here, and the mod is installed by itself."), 24, h - 27, 18, PALE);
         return;
     }
     const Box b{w / 2 - 310, h / 2 - 120, 620, 220};

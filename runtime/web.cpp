@@ -1,5 +1,10 @@
 #include "web.hpp"
 #include "guest.hpp"
+#include "archive.hpp"
+#include "launcher.hpp"
+#include "update.hpp"
+#include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
@@ -22,6 +27,15 @@ std::string file_name(const std::string &suggested) {
     for (char c : n) out += u8(c) < 32 || u8(c) > 126 || std::strchr("<>:\"|?*", c) ? '_' : c;
     if (out.empty() || out[0] == '.') out = "mod" + out;
     return out.size() > 150 ? out.substr(out.size() - 150) : out;
+}
+// Without what comes after ?, which may be a key: for the log
+std::string shown(const std::string &uri) { return uri.substr(0, std::min(uri.find_first_of("?#"), uri.size())); }
+std::string site_of(const std::string &uri) {   // moddb.com
+    const size_t from = uri.find("://");
+    if (from == std::string::npos) return "";
+    const std::string host = uri.substr(from + 3, uri.find_first_of("/:?#", from + 3) - from - 3);
+    const size_t dot = host.rfind('.'), before = dot == std::string::npos || !dot ? dot : host.rfind('.', dot - 1);
+    return before == std::string::npos ? host : host.substr(before + 1);
 }
 bool read_line(std::string &l) {
     l.clear();
@@ -50,17 +64,36 @@ void place() {
     if (hidden) f<>("gdk_window_hide", w); else { f<>("gdk_window_move_resize", w, box[0], box[1], box[2], box[3]); f<>("gtk_window_resize", plug, box[2], box[3]); f<>("gdk_window_show", w); }
 }
 int policy(void *, void *decision, int type, void *) {
-    if (type == 1) {            // a link for another window
-        void *action = f<void *>("webkit_navigation_policy_decision_get_navigation_action", decision);
-        const char *to = f<const char *>("webkit_uri_request_get_uri", f<void *>("webkit_navigation_action_get_request", action));
-        if (to && f<int>("webkit_navigation_action_is_user_gesture", action)) tell("open", to);
-        f<>("webkit_policy_decision_ignore", decision);
-        return 1;
-    }
-    if (type == 2 && !f<int>("webkit_response_policy_decision_is_mime_type_supported", decision)) { f<>("webkit_policy_decision_download", decision); return 1; }
-    return 0;
+    if (type != 2) return 0;
+    void *r = f<void *>("webkit_response_policy_decision_get_response", decision);
+    const char *mime = f<const char *>("webkit_uri_response_get_mime_type", r), *uri = f<const char *>("webkit_uri_response_get_uri", r);
+    tell("type", mime ? mime : "?", shown(uri ? uri : ""));
+    if (f<int>("webkit_response_policy_decision_is_mime_type_supported", decision)) return 0;
+    f<>("webkit_policy_decision_download", decision);
+    return 1;
 }
-void loaded(void *, int event, void *) { if (event == 3) tell("loaded"); }
+const char *uri_of(void *v) { const char *u = f<const char *>("webkit_web_view_get_uri", v); return u ? u : ""; }
+void loaded(void *v, int event, void *) {
+    if (event == 0) tell("going");
+    if (event == 2) tell("went", shown(uri_of(v)));
+    if (event == 3) tell("loaded");
+}
+// Another window that the page opens stays unseen: it may be only the download of a mirror. If it is a page, one of the
+// same site takes the place of the first one, and one of another site goes to the browser of the player
+int drop(void *v) { f<>("gtk_widget_destroy", v); f<>("g_object_unref", v); return 0; }
+void other_loaded(void *v, int event, void *) {
+    const std::string to = uri_of(v);
+    if (event != 2 || to.empty() || !to.compare(0, 6, "about:")) return;
+    tell("window", shown(to));
+    if (site_of(to) == site_of(address)) f<>("webkit_web_view_load_uri", view, to.c_str()); else tell("open", to);
+    f<unsigned>("g_idle_add", (void *)&drop, v);
+}
+void *other_window(void *, void *, void *) {
+    tell("going");
+    void *v = f<void *>("g_object_ref_sink", f<void *>("webkit_web_view_new_with_related_view", view));
+    connect(v, "decide-policy", (void *)&policy); connect(v, "load-changed", (void *)&other_loaded);
+    return v;
+}
 int load_failed(void *, int, const char *, Problem *p, void *) {
     if (p->code == 102 || p->code == 302 || p->code == 204) return 0;     // it became a download, or another page took its place
     tell("broken", p->message);
@@ -120,7 +153,7 @@ int web_page(int count, char **words) {
     void *context = f<void *>("webkit_web_context_new_ephemeral");        // nothing stays on the disk
     connect(context, "download-started", (void *)&started);
     view = f<void *>("webkit_web_view_new_with_context", context);
-    connect(view, "decide-policy", (void *)&policy); connect(view, "load-changed", (void *)&loaded); connect(view, "load-failed", (void *)&load_failed);
+    connect(view, "decide-policy", (void *)&policy); connect(view, "create", (void *)&other_window); connect(view, "load-changed", (void *)&loaded); connect(view, "load-failed", (void *)&load_failed);
     connect(view, "web-process-terminated", (void *)&died); connect(view, "button-press-event", (void *)&pressed);
     f<>("webkit_web_view_set_zoom_level", view, zoom);
     plug = inside ? f<void *>("gtk_plug_new", parent) : f<void *>("gtk_window_new", 0);
@@ -191,10 +224,19 @@ void ready() {
         a->get_IsSuccess(&good); a->get_WebErrorStatus(&why);
         if (good) tell("loaded"); else if (why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED && why != COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED && !download) tell("broken", "Edge " + std::to_string(int(why)));
     }), &t);
+    view->add_NavigationStarting(new Call<ICoreWebView2NavigationStartingEventHandler, ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *>([](auto *, ICoreWebView2NavigationStartingEventArgs *a) {
+        wchar_t *to = nullptr;
+        a->get_Uri(&to);
+        tell("going", shown(narrow(to)));
+        CoTaskMemFree(to);
+    }), &t);
     view->add_NewWindowRequested(new Call<ICoreWebView2NewWindowRequestedEventHandler, ICoreWebView2 *, ICoreWebView2NewWindowRequestedEventArgs *>([](auto *, ICoreWebView2NewWindowRequestedEventArgs *a) {
         BOOL by_hand = FALSE; wchar_t *to = nullptr;
         a->put_Handled(TRUE); a->get_IsUserInitiated(&by_hand); a->get_Uri(&to);
-        if (by_hand) tell("open", narrow(to));
+        const std::string uri = narrow(to);
+        tell("window", shown(uri));
+        // One of the same site, as the download of a mirror, takes the place of this page
+        if (by_hand && site_of(uri) == site_of(address)) view->Navigate(to); else if (by_hand) tell("open", uri);
         CoTaskMemFree(to);
     }), &t);
     ICoreWebView2_4 *fourth = nullptr;
@@ -251,3 +293,31 @@ int web_page(int count, char **words) {
     return 0;
 }
 #endif
+
+int web_fetch(int count, char **words) {
+    if (count < 3) return 2;
+    std::thread([] { std::string l; while (read_line(l)) if (l == "cancel") break; std::_Exit(0); }).detach();      // the launcher removes what is not complete
+    const std::string folder = words[1];
+    FILE *f = nullptr;
+    u64 got = 0; bool full = false;
+    auto last = std::chrono::steady_clock::now();
+    const std::string wrong = https_get(words[0], [&](const char *d, size_t n) {
+        if (fwrite(d, 1, n, f) != n) { full = true; return false; }
+        got += n;
+        if (const auto now = std::chrono::steady_clock::now(); now - last > std::chrono::milliseconds(100)) { last = now; tell("got", std::to_string(got)); }
+        return true;
+    }, [&](u64 size, const std::string &from, const std::string &type) {
+        const std::string path = shown(from);
+        std::string name;
+        for (const char c : path.substr(path.rfind('/') + 1)) name += std::isalnum(static_cast<unsigned char>(c)) || std::strchr("._-", c) ? c : '_';
+        tell("type", type, path);
+        if (!type.compare(0, 5, "text/") || !is_archive(name) || name[0] == '.') return false;                      // a page, not the file
+        f = fopen((folder + "/" + name + ".part").c_str(), "wb");
+        if (f) tell("start", std::to_string(size), name);
+        return f != nullptr;
+    }, words[2]);
+    if (f && fclose(f)) full = true;
+    if (!f) tell("broken", wrong); else if (full) tell("failed", say("Non riesco a scrivere nella cartella del gioco.", "The game folder cannot be written.")); else if (!wrong.empty()) tell("failed", wrong);
+    else { tell("got", std::to_string(got)); tell("done"); }
+    return 0;
+}

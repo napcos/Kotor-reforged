@@ -4,6 +4,7 @@
 struct KnownMod {
     const char *id, *name, *italian, *english;  // what it does
     const char *page;                           // about it
+    const char *file;                           // from where it comes at once, or nullptr
     const char *mirrors;                        // where the player chooses from where to download it
     bool (*is_file)(const std::string &name);   // whether a file, in lower case, looks like its archive
 };

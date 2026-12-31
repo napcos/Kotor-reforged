@@ -77,7 +77,7 @@ The packages hold a [`recomplauncher.json`](tools/release/recomplauncher.json) f
 
 The page Mods has a list of chosen mods, and *Add a mod* for any other in a zip, 7z or rar file. Their files go to the `override` folder of the game: the content of the `override` folder of the archive if it has one, or else all the files that the game can read there. If an archive has more versions of the same files in different folders, the launcher asks which one.
 
-- **Download** opens the page of the mirrors inside the launcher. Press one: the launcher shows how much was downloaded, the speed and the time left, with *Cancel* and *Change mirror*, then installs the mod and deletes the archive. The launcher never chooses a mirror by itself.
+- **Download** takes the archive from its known address, without a browser: the launcher shows how much was downloaded, the speed and the time left, with *Cancel* and *Change mirror*, then installs the mod and deletes the archive. If that address no longer works, or with *Change mirror*, the page of the mirrors opens inside the launcher, and the download starts there when you press one. `download.log`, next to the settings, says what happened.
 - The page is shown by a part of the system: WebKitGTK on Linux (package `webkit2gtk-4.1`, on Ubuntu `libwebkit2gtk-4.1-0`), Microsoft Edge WebView2 on Windows, which Windows 11 always has. Without it, as in Wine, or with *Use the browser*, the page opens in your browser: the launcher waits for the file in your folder of downloads, and the rest is the same. If it is saved elsewhere, use *Choose file*.
 - An archive that you choose yourself is not deleted.
 - **Turn off** takes the files of the mod out of `override`, and **Turn on** puts them back. **Delete** removes them.

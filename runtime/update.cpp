@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <thread>
+#include <utility>
 #ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
@@ -22,19 +23,26 @@ namespace fs = std::filesystem;
 namespace {
 constexpr const char *AGENT = "kotor-reforged", *PACKAGE = "KOTOR-Reforged";
 std::string addresses() { const char *a = getenv("KOTOR_RELEASES"); return a ? a : "https://api.github.com/repos/napcos/Kotor-reforged/releases?per_page=30"; }
-std::string offline(const std::string &why) { return std::string(say("Non riesco a raggiungere GitHub. Controlla la connessione e riprova. ", "GitHub cannot be reached. Check your connection and try again. ")) + "(" + why + ")"; }
+std::string offline(const std::string &why, const std::string &site = "GitHub") { return say("Non riesco a raggiungere ", "Cannot reach ") + site + say(". Controlla la connessione e riprova. (", ". Check your connection and try again. (") + why + ")"; }
+}
 
-// ---- What is at an https address. `sink` gives false to stop
-using Sink = std::function<bool(const char *, size_t)>;
+// ---- What is at an https address
 #ifdef _WIN32
-std::string get(const std::string &url, const Sink &sink) {
+// Where a site sends us (Wine does not give WINHTTP_OPTION_URL)
+static void CALLBACK moved(HINTERNET, DWORD_PTR to, DWORD what, void *address, DWORD) {
+    if (!to || what != WINHTTP_CALLBACK_STATUS_REDIRECT || !address) return;
+    std::string &out = *reinterpret_cast<std::string *>(to);
+    out.clear();
+    for (const wchar_t *c = static_cast<const wchar_t *>(address); *c; c++) out += *c < 128 ? char(*c) : '_';
+}
+std::string https_get(const std::string &url, const Sink &sink, const Begin &begin, const char *site) {
     const std::wstring address(url.begin(), url.end());          // plain ASCII
     URL_COMPONENTS u{};
     wchar_t host[256] = {}, path[4096] = {};
     u.dwStructSize = sizeof u; u.lpszHostName = host; u.dwHostNameLength = 255; u.lpszUrlPath = path; u.dwUrlPathLength = 4095;
-    if (!WinHttpCrackUrl(address.c_str(), 0, 0, &u) || u.nScheme != INTERNET_SCHEME_HTTPS) return offline("address");
+    if (!WinHttpCrackUrl(address.c_str(), 0, 0, &u) || u.nScheme != INTERNET_SCHEME_HTTPS) return offline("address", site);
     using Handle = std::unique_ptr<void, BOOL(WINAPI *)(HINTERNET)>;
-    auto failed = [] { return offline("Windows " + std::to_string(GetLastError())); };
+    auto failed = [&] { return offline("Windows " + std::to_string(GetLastError()), site); };
     Handle session(WinHttpOpen(L"kotor-reforged", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0), WinHttpCloseHandle);
     if (!session) session.reset(WinHttpOpen(L"kotor-reforged", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session) return failed();
@@ -42,10 +50,21 @@ std::string get(const std::string &url, const Sink &sink) {
     const Handle connection(WinHttpConnect(session.get(), host, u.nPort, 0), WinHttpCloseHandle);
     if (!connection) return failed();
     const Handle request(WinHttpOpenRequest(connection.get(), L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE), WinHttpCloseHandle);
-    if (!request || !WinHttpSendRequest(request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !WinHttpReceiveResponse(request.get(), nullptr)) return failed();
+    std::string from = url;
+    if (request) WinHttpSetStatusCallback(request.get(), &moved, WINHTTP_CALLBACK_FLAG_REDIRECT, 0);
+    if (!request || !WinHttpSendRequest(request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, reinterpret_cast<DWORD_PTR>(&from)) || !WinHttpReceiveResponse(request.get(), nullptr)) return failed();
     DWORD status = 0, size = sizeof status;
     if (!WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX)) return failed();
-    if (status != 200) return offline("HTTP " + std::to_string(status));
+    if (status != 200) return offline("HTTP " + std::to_string(status), site);
+    if (begin) {
+        auto text = [&](DWORD what) {
+            wchar_t t[4096] = {}; DWORD bytes = sizeof t - 2;
+            std::string out;
+            if (WinHttpQueryHeaders(request.get(), what, WINHTTP_HEADER_NAME_BY_INDEX, t, &bytes, WINHTTP_NO_HEADER_INDEX)) for (const wchar_t *c = t; *c; c++) out += *c < 128 ? char(*c) : '_';
+            return out;
+        };
+        if (!begin(std::strtoull(text(WINHTTP_QUERY_CONTENT_LENGTH).c_str(), nullptr, 10), from, text(WINHTTP_QUERY_CONTENT_TYPE))) return say("Annullato.", "Cancelled.");
+    }
     std::vector<char> part(1 << 16);
     for (DWORD n;;) {
         if (!WinHttpReadData(request.get(), part.data(), DWORD(part.size()), &n)) return failed();
@@ -56,8 +75,8 @@ std::string get(const std::string &url, const Sink &sink) {
 #else
 // The libcurl of the system, looked for only now: the program starts without it too, and the certificates are those of the system.
 // The numbers are part of its stable interface (curl/curl.h).
-size_t curl_part(char *data, size_t one, size_t count, void *sink) { return (*static_cast<const Sink *>(sink))(data, one * count) ? one * count : 0; }
-std::string get(const std::string &url, const Sink &sink) {
+static size_t curl_part(char *data, size_t one, size_t count, void *sink) { return (*static_cast<const Sink *>(sink))(data, one * count) ? one * count : 0; }
+std::string https_get(const std::string &url, const Sink &sink, const Begin &begin, const char *site) {
     static void *const library = [] { void *l = nullptr; for (const char *n : {"libcurl.so.4", "libcurl-gnutls.so.4", "libcurl-nss.so.4"}) if (!l) l = dlopen(n, RTLD_NOW | RTLD_LOCAL); return l; }();
     if (!library) return say("Per scaricare serve libcurl: installa il pacchetto curl (Arch) o libcurl4 (Ubuntu).", "Downloading needs libcurl: install the package curl (Arch) or libcurl4 (Ubuntu).");
     const auto init = reinterpret_cast<void *(*)()>(dlsym(library, "curl_easy_init"));
@@ -67,20 +86,30 @@ std::string get(const std::string &url, const Sink &sink) {
     const auto cleanup = reinterpret_cast<void (*)(void *)>(dlsym(library, "curl_easy_cleanup"));
     const auto words = reinterpret_cast<const char *(*)(int)>(dlsym(library, "curl_easy_strerror"));
     void *c = init && set && perform && info && cleanup && words ? init() : nullptr;
-    if (!c) return offline("libcurl");
-    enum { WRITE_DATA = 10001, URL = 10002, USER_AGENT = 10018, WRITE = 20011, SLOW_BELOW = 19, SLOW_SECONDS = 20, FAIL_ON_ERROR = 45, FOLLOW = 52, CONNECT_SECONDS = 78, NO_SIGNAL = 99, PROTOCOLS = 181, REDIRECTS = 182, HTTPS = 2, STATUS = 0x200002 };
-    set(c, URL, url.c_str()); set(c, USER_AGENT, AGENT); set(c, WRITE, &curl_part); set(c, WRITE_DATA, &sink);
+    if (!c) return offline("libcurl", site);
+    enum { WRITE_DATA = 10001, URL = 10002, USER_AGENT = 10018, WRITE = 20011, SLOW_BELOW = 19, SLOW_SECONDS = 20, FAIL_ON_ERROR = 45, FOLLOW = 52, CONNECT_SECONDS = 78, NO_SIGNAL = 99, PROTOCOLS = 181, REDIRECTS = 182, HTTPS = 2, STATUS = 0x200002, LAST_URL = 0x100001, TYPE = 0x100012, LENGTH = 0x60000f };
+    bool begun = false;
+    const Sink part = [&](const char *d, size_t n) {
+        if (begin && !std::exchange(begun, true)) {
+            long long size = 0; const char *address = nullptr, *type = nullptr;
+            info(c, LENGTH, &size); info(c, LAST_URL, &address); info(c, TYPE, &type);
+            if (!begin(size > 0 ? u64(size) : 0, address ? address : "", type ? type : "")) return false;
+        }
+        return sink(d, n);
+    };
+    set(c, URL, url.c_str()); set(c, USER_AGENT, AGENT); set(c, WRITE, &curl_part); set(c, WRITE_DATA, &part);
     for (auto [option, value] : {std::pair{int(FAIL_ON_ERROR), 1L}, {FOLLOW, 1L}, {PROTOCOLS, long(HTTPS)}, {REDIRECTS, long(HTTPS)}, {CONNECT_SECONDS, 20L}, {SLOW_BELOW, 1L}, {SLOW_SECONDS, 30L}, {NO_SIGNAL, 1L}}) set(c, option, value);
     const int result = perform(c);
     long status = 0;
     info(c, STATUS, &status);
     cleanup(c);
     if (result == 23) return say("Annullato.", "Cancelled.");
-    if (status >= 400) return offline("HTTP " + std::to_string(status));
-    return result ? offline(words(result)) : "";
+    if (status >= 400) return offline("HTTP " + std::to_string(status), site);
+    return result ? offline(words(result), site) : "";
 }
 #endif
 
+namespace {
 // ---- SHA-256
 struct Sum {
     u32 h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
@@ -291,7 +320,7 @@ bool update_can_install() {
 std::string update_look(Release &found, const std::atomic<bool> &cancel) {
     std::string text;
     found = {};
-    if (const std::string wrong = get(addresses(), [&](const char *d, size_t n) { text.append(d, n); return !cancel && text.size() < (16u << 20); }); !wrong.empty()) return wrong;
+    if (const std::string wrong = https_get(addresses(), [&](const char *d, size_t n) { text.append(d, n); return !cancel && text.size() < (16u << 20); }); !wrong.empty()) return wrong;
     Json json{text};
     const Value all = json.read();
     if (!json.good) return offline("JSON");
@@ -332,7 +361,7 @@ std::string update_install(const Release &r, const std::function<void(int)> &per
     FILE *f = fopen(file.c_str(), "wb");
     if (!f) return cannot();
     Sum sum; bool full = false;
-    std::string wrong = get(r.file, [&](const char *d, size_t n) {
+    std::string wrong = https_get(r.file, [&](const char *d, size_t n) {
         sum.add(d, n);
         full = full || fwrite(d, 1, n, f) != n;
         percent(r.size ? int(std::min<u64>(sum.total * 100 / r.size, 100)) : 0);
