@@ -19,6 +19,8 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 - **Video**: aspect ratio (the one of the screen, 16:9, 16:10 or 21:9) and its resolutions, full screen, size of text and icons, ray tracing, antialiasing, anisotropic filtering, V-Sync, effects, shadows, grass, textures, brightness.
 - **Sound**: the echo of rooms.
 - **Controller**: PlayStation, Xbox or Steam button names, sticks, camera, and a command for every button.
+- **Mods**: installs, turns off and deletes [mods](#mods).
+- **Updates**: tells when there is a [newer version](#updates) and installs it.
 - **Play**: the first time it converts your `swkotor.exe`, showing how far it is, then starts the game. The launcher stays open while you play: when you close the game you can change the settings and play again. If you close the launcher, the game goes on.
 
 ## What it adds
@@ -71,6 +73,22 @@ In desktop mode, copy the AppImage to the Deck, make it executable (Properties, 
 
 The packages hold a [`recomplauncher.json`](tools/release/recomplauncher.json) for [RecompLauncher](https://github.com/elripalda/RecompLauncher): it asks for the folder of the game, converts `swkotor.exe`, shows our settings on the page of the game and starts it without our launcher. With the files of Steam it also needs the `swkotor.exe` of GOG 1.03.
 
+### Mods
+
+The page Mods has a list of chosen mods, and *Add a mod* for any other in a zip, 7z or rar file. Their files go to the `override` folder of the game: the content of the `override` folder of the archive if it has one, or else all the files that the game can read there. If an archive has more versions of the same files in different folders, the launcher asks which one.
+
+- **Download** opens the page of the mod in your browser, where you download it as always. The launcher waits for the file in your folder of downloads, installs it, and deletes the archive. If it is saved elsewhere, use *Choose file*. An archive that you choose yourself is not deleted.
+- **Turn off** takes the files of the mod out of `override`, and **Turn on** puts them back. **Delete** removes them.
+- Your own files in `override` are never lost: if a mod has a file of the same name, yours is put aside and comes back when the mod is turned off or deleted. When two mods have the same file, the last one installed wins.
+
+What is not in use is kept in `kotor-reforged-mods`, in the folder of the game: do not delete it while mods are installed. Mods with an installer of their own (TSLPatcher), and files for other folders of the game such as `modules`, are not supported.
+
+### Updates
+
+When it opens, the launcher asks GitHub if there is a newer release; this can be turned off in the page Game, and *Check for updates* does it when you want. Nothing is installed until you choose to, after seeing what is new. The download is checked with the SHA-256 that GitHub gives, then it takes the place of the AppImage with the same name, or of the program in its folder on Windows, and the launcher opens again. Settings, saved games, mods and what you added to `reforged` stay as they are; the game is converted again only if the converter changed. If something fails, the version of before stays.
+
+Under RecompLauncher, which updates by itself, this is off. A program compiled by you only shows the page of the release.
+
 ### Command line
 
 | Option | Effect |
@@ -121,7 +139,7 @@ There are two products:
 1. `kotor.img`, the converted code of the game, made by `tools/convert.py` from your `swkotor.exe` (GOG 1.03, SHA-256 `9c10e0450a6eeca417e036e3cde7474fed1f0a92aab018446d156944dea91435`). It takes a minute or two and is **the same file for Linux and Windows**, so it can be made once on either.
 2. `kotor-reforged`, the program that loads and runs it.
 
-FFmpeg (movies) and glslang (shaders) are downloaded and built by the scripts in `tools`. Everything goes to `build/`, which holds code derived from the game: **do not publish it**.
+FFmpeg (movies), glslang (shaders) and libarchive (mods and updates) are downloaded and built by the scripts in `tools`. Everything goes to `build/`, which holds code derived from the game: **do not publish it**.
 
 ### On Linux, for Linux
 
@@ -144,6 +162,7 @@ python3 tools/convert.py /path/to/swkotor.exe build/kotor
 
 tools/ffmpeg.sh linux
 tools/glslang.sh linux
+tools/libarchive.sh linux
 cmake -B build/linux
 cmake --build build/linux -j
 cp build/kotor/kotor.img build/linux/
@@ -167,6 +186,7 @@ python tools/convert.py /c/path/to/swkotor.exe build/kotor
 
 tools/ffmpeg.sh windows
 tools/glslang.sh windows
+tools/libarchive.sh windows
 cmake -B build/windows -G Ninja
 cmake --build build/windows
 cp build/kotor/kotor.img /mingw64/bin/SDL2.dll build/windows/
@@ -187,6 +207,7 @@ python3 tools/convert.py /path/to/swkotor.exe build/kotor      # not needed if a
 
 tools/ffmpeg.sh windows
 tools/glslang.sh windows
+tools/libarchive.sh windows
 cmake -B build/windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw.cmake -DSDL2_DIR=$SDL/lib/cmake/SDL2
 cmake --build build/windows -j
 cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/

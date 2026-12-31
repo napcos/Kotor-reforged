@@ -1,6 +1,8 @@
 // The window before the game. Everything is a list of rows, so that mouse, keyboard and controller do the same things.
 #include "display.hpp"
 #include "files.hpp"
+#include "mods.hpp"
+#include "update.hpp"
 #include "launcher.hpp"
 #include "version.hpp"
 #include "pad.hpp"
@@ -159,9 +161,10 @@ struct Row {
     int value = 0; bool slider = false;
     std::function<void(int)> set;
     std::function<void()> press;
-    bool title() const { return options.empty() && !press; }
+    std::vector<std::pair<std::string, std::function<void()>>> buttons = {};       // small ones at the right, instead of options
+    bool title() const { return options.empty() && !press && buttons.empty(); }
 };
-enum Page { GAME, VIDEO, SOUND, CONTROLLER, PAGES };
+enum Page { GAME, VIDEO, SOUND, CONTROLLER, MODS, PAGES };
 struct Settings {
     int format = 0, size = 0, interface_size = 75, full = 1, smooth = 0, vsync = 1, aniso = 1, effects = 1, shadows = 1, soft = 1, grass = 1, textures = 2, brightness = 57, echo = 1;
     int rays = 0, ray_shadows = 1, ray_mirrors = 1, ray_light = 1;
@@ -212,9 +215,10 @@ bool settings_save() {
 
 std::string converter();
 // ---- Work that takes time, away from the window
-std::atomic<int> working{0};                    // 1: a dialog of the system, 2: making kotor.img
-std::mutex lock; std::string found, step; int percent, result; bool ready;      // of that work
-enum { FOLDER, PROGRAM, IMAGE } asked;
+std::atomic<int> working{0};                    // 1: a dialog of the system, 2: something with a bar
+std::mutex lock; std::string found, step, wrong; int percent, result; bool ready;      // of that work
+std::string doing, doing_more; std::atomic<bool> cancel{false}; bool can_cancel;        // what the bar says
+enum { FOLDER, PROGRAM, IMAGE, ARCHIVE, LOOK, MOD, UPDATE } asked;
 FILE *report;
 void begin(int kind, std::function<void()> f) { working = kind; ready = false; std::thread([f] { f(); std::lock_guard<std::mutex> g(lock); ready = true; }).detach(); }
 
@@ -239,7 +243,8 @@ std::string python(const std::string &p) {
 }
 void make_image(const std::string &exe) {
     const std::string p = converter();
-    percent = 0; step.clear(); asked = IMAGE;
+    percent = 0; step.clear(); asked = IMAGE; can_cancel = false;
+    doing = say("Preparo il gioco", "Preparing the game"); doing_more = say("Converto il tuo swkotor.exe. Succede solo la prima volta.", "Converting your swkotor.exe. This only happens the first time.");
     report = fopen((user_place() + "converter.log").c_str(), "w");
     begin(2, [=] {
         result = run_program({python(p), "-I", p + "tools/prepare.py", exe, user_place()}, [](const std::string &l) {
@@ -254,11 +259,11 @@ void make_image(const std::string &exe) {
 }
 
 // ---- The state of the window
-Page page = GAME; int focus = -1; float scroll = 0;             // focus: a row; -1: the pages at the left; -2: the button to play
+Page page = GAME; int focus = -1, focus_button = 0; float scroll = 0;             // focus: a row; -1: the pages at the left; -2: the button to play
 bool keys_used = false;                 // the choice is shown for keyboard and controller only
 std::vector<Row> rows;
-struct Popup { bool open = false; std::string title; std::vector<std::string> options; int value = 0; float scroll = 0; std::function<void(int)> set; } popup;
-bool leaving = false, wrong_program = false;
+struct Popup { bool open = false; std::string title; std::vector<std::string> options; int value = 0; float scroll = 0; std::function<void(int)> set; std::vector<std::string> notes = {}; } popup;
+bool leaving = false, wrong_program = false, restarting = false;
 std::atomic<bool> playing{false}, played{false};        // the game is open; it has just been closed
 int game_code;
 std::vector<std::pair<Box, std::function<void()>>> spots;       // what the mouse can press now
@@ -266,14 +271,19 @@ std::vector<Box> row_boxes;
 float content = 0;                      // the height of all rows
 constexpr float SIDE = 300, TOP = 96, FOOT = 74;
 
-void browse(const std::string &at) {            // without a dialog of the desktop: folders in a list
+const KnownMod *asked_for;                      // the mod whose archive is being chosen; null for one that we do not know
+void install_begin(const std::string &archive, const KnownMod *known, bool erase);
+void install_looked(); void install_done(); void mods_read();
+void browse(const std::string &at, bool archives = false) {     // without a dialog of the desktop: folders in a list, with the archives too if wanted
     std::vector<std::string> names; std::error_code e;
-    for (auto i = fs::directory_iterator(at, e); !e && i != fs::directory_iterator(); i.increment(e)) { std::error_code f; const std::string n = i->path().filename().string(); if (i->is_directory(f) && n[0] != '.') names.push_back(n); }
+    for (auto i = fs::directory_iterator(at, e); !e && i != fs::directory_iterator(); i.increment(e)) { std::error_code f; const std::string n = i->path().filename().string(); if (n[0] != '.' && (i->is_directory(f) || (archives && is_archive(n)))) names.push_back(n); }
     std::sort(names.begin(), names.end());
     names.insert(names.begin(), "..");
     popup = {true, at, names, 0, 0, [=](int i) {
         const std::string next = (i ? fs::path(at) / names[size_t(i)] : fs::path(at).parent_path()).string();
-        if (is_game(next)) { folder = next; remember_game(folder); settings_open(); message.clear(); } else browse(next);
+        std::error_code f;
+        if (archives) { if (fs::is_directory(next, f)) browse(next, true); else install_begin(next, asked_for, false); }
+        else if (is_game(next)) { folder = next; remember_game(folder); settings_open(); message.clear(); } else browse(next);
     }};
 }
 void choose_folder() {
@@ -319,6 +329,12 @@ void work_done() {
         if (!is_game(found)) message = say("In questa cartella non c'è il gioco: manca il file chitin.key.", "The game is not in this folder: chitin.key is missing.");
         else { folder = found; remember_game(folder); settings_open(); message.clear(); }
     } else if (asked == PROGRAM && !found.empty()) make_image(found);
+    else if (asked == ARCHIVE && !found.empty()) install_begin(std::exchange(found, ""), asked_for, false);
+    else if (asked == LOOK || asked == MOD || asked == UPDATE) {
+        if (asked == MOD) mods_read();
+        if (!wrong.empty()) { message = std::exchange(wrong, ""); return; }
+        if (asked == LOOK) install_looked(); else if (asked == MOD) install_done(); else restarting = leaving = true;
+    }
     else if (asked == IMAGE) {
         wrong_program = result == 3 || result == 4;
         if (!result && !no_image()) { start_game(); return; }
@@ -328,6 +344,122 @@ void work_done() {
         page = GAME;
     }
     found.clear();
+}
+
+// ---- Mods
+void percent_set(int n) { std::lock_guard<std::mutex> g(lock); percent = n; }
+void bar(decltype(asked) what, const std::string &title, const std::string &more, std::function<std::string()> f) {
+    percent = 0; asked = what; cancel = false; can_cancel = true; doing = title; doing_more = more;
+    begin(2, [f] { const std::string w = f(); std::lock_guard<std::mutex> g(lock); wrong = w; });
+}
+std::vector<Mod> mods; std::string mods_of;             // the ones installed, and in which folder of the game
+void mods_read() { mods = mods_list(folder); mods_of = folder; }
+struct Installing { std::string archive, id, name; bool erase = false; ModContent content; } installing;    // erase: the archive goes away at the end
+struct Waiting { const KnownMod *mod = nullptr; std::map<std::string, u64> before, now; u32 since = 0, looked = 0; u64 partial = 0; } waiting;     // for the browser
+
+std::string name_of(const std::string &path) { return fs::path(path).filename().string(); }
+std::string lower(std::string s) { for (char &c : s) c = c >= 'A' && c <= 'Z' ? char(c + 32) : c; return s; }
+std::string megabytes(u64 n) { return n >> 30 ? std::to_string(n >> 30) + "." + std::to_string((n >> 20) % 1024 * 10 / 1024) + " GB" : std::to_string(n >> 20) + " MB"; }
+void fail(const std::string &m) { message = m; bad = true; }
+
+void install_begin(const std::string &archive, const KnownMod *known, bool erase) {
+    waiting = {};
+    installing = {archive, known ? known->id : mod_id(archive), known ? known->name : fs::path(archive).stem().string(), erase, {}};
+    bar(LOOK, say("Guardo la mod", "Reading the mod"), name_of(archive), [] { installing.content = mod_look(installing.archive); return installing.content.wrong; });
+    can_cancel = false;
+}
+void install_choice(size_t c) {
+    bar(MOD, say("Installo la mod", "Installing the mod"), installing.name + ", " + megabytes(installing.content.choices[c].size),
+        [c, f = folder] { return mod_install(f, installing.archive, installing.content, c, installing.id, installing.name, percent_set, cancel); });
+}
+void install_looked() {             // the archive was read: which of its folders?
+    const auto &all = installing.content.choices;
+    if (all.size() == 1) { install_choice(0); return; }
+    std::vector<std::string> names;
+    for (const auto &c : all) names.push_back(c.folder);
+    popup = {true, say("Quale versione?", "Which version?"), names, 0, 0, [](int i) { install_choice(size_t(i)); }};
+}
+void install_done() {
+    bad = false;
+    message = installing.name + say(": installata.", ": installed.");
+    if (installing.content.left_out) message += say(" Non ho copiato ", " Not copied: ") + std::to_string(installing.content.left_out) + say(" file che vanno in altre cartelle del gioco.", " files for other folders of the game.");
+    if (!installing.erase) return;
+    std::error_code e;
+    if (fs::remove(installing.archive, e)) message += say(" Ho cancellato dai download ", " Deleted from your downloads: ") + name_of(installing.archive) + ".";
+    else message += say(" Non riesco a cancellare ", " Cannot delete ") + installing.archive + ".";
+}
+std::map<std::string, u64> downloads() {
+    std::map<std::string, u64> all;
+    for (const std::string &p : download_places()) {
+        std::error_code e;
+        for (auto i = fs::directory_iterator(p, e); !e && i != fs::directory_iterator(); i.increment(e)) { std::error_code f; if (i->is_regular_file(f)) { const u64 n = i->file_size(f); if (!f) all[i->path().string()] = n; } }
+    }
+    return all;
+}
+void browser_open(const KnownMod *k) {
+    waiting = {};
+    waiting.mod = k; waiting.before = waiting.now = downloads(); waiting.since = waiting.looked = SDL_GetTicks();
+    message.clear();
+    open_page(k->page);
+}
+void download_begin(const KnownMod *k) {
+    std::string there;              // maybe the player has it already
+    for (const auto &[f, n] : downloads()) if (n && is_archive(f) && k->is_file(lower(name_of(f)))) there = f;
+    if (there.empty()) { browser_open(k); return; }
+    popup = {true, name_of(there), {say("È già nei download: installa questo", "Already downloaded: install this one"), say("Apri la pagina e scarica di nuovo", "Open the page and download again")}, 0, 0,
+             [=](int i) { if (i) browser_open(k); else install_begin(there, k, true); }};
+}
+void downloads_look() {             // once a second, while the browser downloads
+    if (!waiting.mod || working || popup.open || playing || SDL_GetTicks() - waiting.looked < 1000) return;
+    waiting.looked = SDL_GetTicks();
+    const auto all = downloads();
+    const auto old = std::exchange(waiting.now, all);
+    std::string other;
+    waiting.partial = 0;
+    for (const auto &[f, n] : all) {
+        const auto b = waiting.before.find(f);
+        if (b != waiting.before.end() && b->second == n) continue;
+        const std::string name = lower(name_of(f)), end = fs::path(name).extension().string();
+        if (end == ".part" || end == ".crdownload" || end == ".download" || end == ".opdownload") { waiting.partial = std::max(waiting.partial, n); continue; }
+        const auto o = old.find(f);
+        // Finished: it does not grow, and has no unfinished one at its side
+        if (!n || !is_archive(f) || o == old.end() || o->second != n || all.count(f + ".part") || all.count(f + ".crdownload")) continue;
+        if (waiting.mod->is_file(name)) { install_begin(f, waiting.mod, true); return; }
+        other = f;
+    }
+    if (other.empty() || waiting.partial) return;
+    popup = {true, say("È la mod che aspettavo?", "Is this the mod?"), {say("Sì, installa ", "Yes, install ") + name_of(other), say("No, aspetta ancora", "No, keep waiting")}, 0, 0,
+             [other, n = all.at(other)](int i) { if (!waiting.mod) return; if (i) waiting.before[other] = n; else install_begin(other, waiting.mod, true); }};
+}
+void choose_archive(const KnownMod *k) {
+    asked_for = k;
+    if (!can_ask()) { const char *home = getenv("HOME"); browse(home ? home : "/", true); return; }
+    asked = ARCHIVE;
+    begin(1, [] { std::string f = ask_archive(); std::lock_guard<std::mutex> g(lock); found = f; });
+}
+
+// ---- Updates
+std::atomic<int> update_state{0};               // 1: looking, 2: done
+Release release; std::string update_wrong; bool update_quiet;           // quiet: nobody asked, so problems are not told
+void update_begin(bool quiet) {
+    if (update_state == 1 || !update_allowed()) return;
+    update_quiet = quiet; update_state = 1;
+    std::thread([] { static const std::atomic<bool> never{false}; Release r; const std::string w = update_look(r, never); { std::lock_guard<std::mutex> g(lock); release = r; update_wrong = w; } update_state = 2; }).detach();
+}
+Release update_found() { std::lock_guard<std::mutex> g(lock); return update_state == 2 ? release : Release{}; }
+void update_show() {
+    const Release r = update_found();
+    if (r.version.empty() || playing) return;
+    const bool can = update_can_install();
+    std::vector<std::string> o;
+    if (can) o.push_back(say("Installa e riapri il launcher", "Install and open the launcher again"));
+    o.push_back(say("Apri la pagina della versione", "Open the page of the release")); o.push_back(say("Non ora", "Not now"));
+    popup = {true, say("Versione ", "Version ") + r.version, o, 0, 0, [r, can](int i) {
+        if (i == int(can)) { open_page(r.page.c_str()); return; }
+        if (i > int(can)) return;
+        waiting = {};
+        bar(UPDATE, say("Scarico l'aggiornamento", "Downloading the update"), say("Versione ", "Version ") + r.version, [r] { return update_install(r, percent_set, cancel); });
+    }, r.news};
 }
 
 Row choice(const char *label, const char *hint, std::vector<std::string> options, int value, std::function<void(int)> set, bool slider = false) {
@@ -363,6 +495,13 @@ void make_rows() {
         rows.push_back({playing ? say("Il gioco è aperto", "The game is running") : no_image() ? say("Il gioco va ancora preparato", "The game has not been prepared yet") : say("Il gioco è pronto", "The game is ready"),
                         playing ? say("Quando lo chiudi puoi cambiare le impostazioni e giocare di nuovo.", "When you close it you can change the settings and play again.") : no_image() ? say("Al primo avvio il tuo swkotor.exe viene convertito. Ci vogliono uno o due minuti, una volta sola.", "Your swkotor.exe is converted on first launch. It takes a minute or two, only once.")
                                              : say("Premi Gioca per cominciare.", "Press Play to begin."), {}, 0, false, nullptr, nullptr});
+        if (update_allowed()) {
+            const Release news = update_found();
+            std::string now; { std::lock_guard<std::mutex> g(lock); now = update_state == 1 ? say("Sto guardando su GitHub...", "Looking on GitHub...") : update_state != 2 || (update_quiet && !update_wrong.empty()) ? std::string(say("Versione ", "Version ")) + VERSION : !update_wrong.empty() ? update_wrong : say("Hai già l'ultima versione.", "You have the latest version."); }
+            if (news.version.empty()) rows.push_back({say("Cerca aggiornamenti", "Check for updates"), now, {}, 0, false, nullptr, [] { update_begin(false); }});
+            else rows.push_back({say("Nuova versione: ", "New version: ") + news.version, say("Guarda le novità e installala", "See what is new and install it"), {}, 0, false, nullptr, update_show});
+            rows.push_back(choice(say("Cerca da solo all'avvio", "Check when the launcher opens"), say("Chiede a GitHub se c'è una versione nuova. Non installa niente da solo.", "Asks GitHub for a newer version. Nothing is installed by itself."), {"No", say("Sì", "Yes")}, look_for_updates(), [](int i) { look_for_updates(i != 0); }));
+        }
     } else if (!has) rows.push_back({say("Scegli prima la cartella del gioco", "Choose the game folder first"), say("Le impostazioni sono salvate lì.", "The settings are saved there."), {}, 0, false, nullptr, [] { page = GAME; focus = 0; }});
     else if (page == VIDEO) {
         auto written = [](PictureSize z) { return std::to_string(z.width) + " x " + std::to_string(z.height); };
@@ -391,6 +530,31 @@ void make_rows() {
         rows.push_back(yes_no(say("Erba", "Grass"), "", s.grass));
         rows.push_back(choice(say("Qualità delle texture", "Texture quality"), "", {say("Bassa", "Low"), say("Media", "Medium"), say("Alta", "High")}, s.textures, [&s](int i) { s.textures = i; }));
         rows.push_back(number(say("Luminosità", "Brightness"), "", s.brightness, 0, 100, 1, "%"));
+    } else if (page == MODS) {
+        if (mods_of != folder) mods_read();
+        auto installed = [](const Mod &m) {
+            const std::string id = m.id, name = m.name; const bool on = m.on;
+            Row row{m.name, std::string(on ? say("Attiva, ", "On, ") : say("Disattivata, ", "Off, ")) + std::to_string(m.files.size()) + say(" file", m.files.size() == 1 ? " file" : " files"), {}, 0, false, nullptr, nullptr};
+            row.buttons = {{on ? say("Disattiva", "Turn off") : say("Attiva", "Turn on"), [=] { const std::string w = mod_turn(folder, id, !on); mods_read(); if (!w.empty()) fail(w); else { message = name + (on ? say(": disattivata.", ": turned off.") : say(": attivata.", ": turned on.")); bad = false; } }},
+                           {say("Elimina", "Delete"), [=] { popup = {true, say("Eliminare ", "Delete ") + name + "?", {say("No", "No"), say("Sì, elimina i suoi file", "Yes, delete its files")}, 0, 0, [=](int i) {
+                               if (!i) return;
+                               const std::string w = mod_remove(folder, id); mods_read();
+                               if (!w.empty()) fail(w); else { message = name + say(": eliminata.", ": deleted."); bad = false; }
+                           }}; }}};
+            rows.push_back(row);
+        };
+        for (const KnownMod &k : known_mods) {
+            const auto i = std::find_if(mods.begin(), mods.end(), [&](const Mod &m) { return m.id == k.id; });
+            if (i != mods.end()) { installed(*i); continue; }
+            Row row{k.name, italian() ? k.italian : k.english, {}, 0, false, nullptr, nullptr};
+            if (waiting.mod == &k) {
+                row.hint = waiting.partial ? say("Il browser scarica: ", "The browser is downloading: ") + megabytes(waiting.partial) : say("Scarica il file dalla pagina aperta: poi faccio io", "Download the file from the page: the rest is automatic");
+                row.buttons = {{say("Scegli il file", "Choose file"), [&k] { choose_archive(&k); }}, {say("Annulla", "Cancel"), [] { waiting = {}; }}};
+            } else row.buttons = {{say("Scarica", "Download"), [&k] { download_begin(&k); }}};
+            rows.push_back(row);
+        }
+        for (const Mod &m : mods) if (std::none_of(known_mods.begin(), known_mods.end(), [&](const KnownMod &k) { return m.id == k.id; })) installed(m);
+        rows.push_back({say("Aggiungi una mod", "Add a mod"), say("Un file zip, 7z o rar: i suoi file vanno nella cartella override", "A zip, 7z or rar file: its files go to the override folder"), {}, 0, false, nullptr, [] { choose_archive(nullptr); }});
     } else if (page == SOUND)
         rows.push_back(yes_no(say("Echi degli ambienti", "Room echoes"), say("Ogni stanza ha il suo eco, come con le schede EAX del 2003", "Each room has its own echo, as on the EAX sound cards of 2003"), s.echo));
     else if (page == CONTROLLER) {
@@ -427,7 +591,8 @@ void change(int i, int by) {
 void press(int i) {
     Row r = rows[size_t(i)];
     if (locked()) return;
-    if (r.press) r.press();
+    if (!r.buttons.empty()) r.buttons[size_t(std::clamp(focus_button, 0, int(r.buttons.size()) - 1))].second();
+    else if (r.press) r.press();
     else if (r.options.size() == 2) change(i, 1);
     else if (!r.options.empty()) popup = {true, r.label, r.options, r.value, 1e9f, r.set};
 }
@@ -436,12 +601,12 @@ void show_focus() {
     const Box b = row_boxes[size_t(focus)]; const float low = float(height) - FOOT - 10;
     if (b.y < TOP + 40) scroll -= TOP + 40 - b.y; else if (b.y + b.h > low) scroll += b.y + b.h - low;
 }
-void go_page(int by) { page = Page((page + by + PAGES) % PAGES); scroll = 0; if (focus >= 0) focus = 0; make_rows(); while (focus >= 0 && focus + 1 < int(rows.size()) && rows[size_t(focus)].title()) focus++; }
+void go_page(int by) { page = Page((page + by + PAGES) % PAGES); if (!playing) message.clear(); scroll = 0; if (focus >= 0) focus = 0; make_rows(); while (focus >= 0 && focus + 1 < int(rows.size()) && rows[size_t(focus)].title()) focus++; }
 
 enum Order { UP, DOWN, TO_LEFT, TO_RIGHT, OK, BACK, NEXT_PAGE, LAST_PAGE, START };
 void order(Order o) {
     keys_used = true;
-    if (working) return;
+    if (working) { if (o == BACK && can_cancel) cancel = true; return; }
     if (popup.open) {
         const int n = int(popup.options.size());
         if (o == UP) popup.value = std::max(popup.value - 1, 0); else if (o == DOWN) popup.value = std::min(popup.value + 1, n - 1);
@@ -450,6 +615,14 @@ void order(Order o) {
         popup.scroll = 1e9f;        // to the one chosen
         return;
     }
+    const int buttons = focus >= 0 && focus < int(rows.size()) ? int(rows[size_t(focus)].buttons.size()) : 0;
+    if (buttons && (o == TO_LEFT || o == TO_RIGHT)) {
+        focus_button = std::clamp(focus_button, 0, buttons - 1) + (o == TO_LEFT ? -1 : 1);
+        if (focus_button < 0) { focus = -1; focus_button = 0; }
+        focus_button = std::min(focus_button, buttons - 1);
+        return;
+    }
+    focus_button = o == OK ? focus_button : 0;
     switch (o) {
         case START: play(); break;
         case NEXT_PAGE: go_page(1); break;
@@ -491,7 +664,7 @@ void draw(float mx, float my) {
     // The left side
     picture_size(logo, int(340 * scale));        // its sides are empty
     if (logo.texture) { SDL_Rect to{int((SIDE - 340) / 2 * scale), int(8 * scale), logo.made, logo.h * logo.made / logo.w}; SDL_RenderCopy(renderer, logo.texture, nullptr, &to); }
-    const char *const names[] = {say("Gioco", "Game"), "Video", say("Suono", "Sound"), "Controller"};
+    const char *const names[] = {say("Gioco", "Game"), "Video", say("Suono", "Sound"), "Controller", say("Mod", "Mods")};
     const bool free = !popup.open && !working;
     for (int i = 0; i < PAGES; i++) {
         const Box b{24, 168 + 56 * float(i), SIDE - 48, 46};
@@ -500,10 +673,16 @@ void draw(float mx, float my) {
         if (on) shape({b.x, b.y + 9, 4, b.h - 18}, 2, GOLD);
         if (on && focus == -1 && keys_used && free) { shape({b.x, b.y + b.h - 2, b.w, 2}, 1, GOLD); }
         text(names[i], b.x + 22, b.y + b.h / 2, 24, on ? GOLD : PALE, true);
-        if (free) spots.push_back({b, [i] { page = Page(i); scroll = 0; focus = -1; }});
+        if (free) spots.push_back({b, [i] { page = Page(i); scroll = 0; focus = -1; if (!playing) message.clear(); }});
     }
     const Box start{24, h - 92, SIDE - 48, 64};
     text(std::string(say("Versione ", "Version ")) + VERSION, SIDE / 2, start.y - 18, 16, DIM, false, MIDDLE);
+    if (const Release news = update_found(); !news.version.empty() && !playing) {
+        const Box b{start.x, start.y - 70, start.w, 34};
+        shape(b, 8, free && b.has(mx, my) ? LIT : CARD);
+        text(say("Nuova versione: ", "New version: ") + news.version, SIDE / 2, b.y + b.h / 2, 18, GOLD, false, MIDDLE);
+        if (free) spots.push_back({b, update_show});
+    }
     const bool over = free && !playing && (start.has(mx, my) || (focus == -2 && keys_used));
     if (over) shape({start.x - 3, start.y - 3, start.w + 6, start.h + 6}, 12, {255, 226, 170, 120});
     if (playing) shape(start, 10, LIT); else shape(start, 10, over ? SDL_Color{246, 208, 138, 255} : GOLD, {168, 122, 62, 255});
@@ -532,8 +711,22 @@ void draw(float mx, float my) {
         if (!title) shape(b, 9, (inside && b.has(mx, my) && !r.title()) || chosen_now ? LIT : CARD);
         if (chosen_now) shape({b.x, b.y + 10, 4, b.h - 20}, 2, GOLD);
         text(r.label, b.x + (title ? 4 : 20), title && !r.hint.empty() ? b.y + 20 : title ? b.y + 34 : up, title ? 23 : 22, title ? GOLD : PALE, title);
-        const float value_room = 290;
-        if (!r.hint.empty()) text(shortened(r.hint, 17, b.w - 40 - (r.options.empty() ? r.press ? 40 : 0 : value_room - 20)), b.x + (title ? 4 : 20), title ? b.y + 44 : down, 17, DIM);
+        float value_room = 290;
+        if (!r.buttons.empty()) {
+            float at = b.x + b.w - 14;
+            const int row = int(i);
+            for (size_t k = r.buttons.size(); k--;) {
+                const float wide = std::max(text_width(r.buttons[k].first, 19) + 32, 100.0f);
+                const Box o{at - wide, middle - 18, wide, 36};
+                at -= wide + 10;
+                const bool lit = (inside && o.has(mx, my)) || (chosen_now && focus_button == int(k));
+                shape(o, 8, lit ? GOLD : SDL_Color{52, 74, 110, 255});
+                text(r.buttons[k].first, o.x + wide / 2, middle, 19, lit ? INK : PALE, false, MIDDLE);
+                if (inside) spots.push_back({o, [row, k] { focus = row; focus_button = int(k); press(row); }});
+            }
+            value_room = b.x + b.w - at;
+        }
+        if (!r.hint.empty()) text(shortened(r.hint, 17, b.w - 40 - (!r.buttons.empty() ? value_room : r.options.empty() ? r.press ? 40 : 0 : value_room - 20)), b.x + (title ? 4 : 20), title ? b.y + 44 : down, 17, DIM);
         if (r.press) { arrow(b.x + b.w - 26, middle, 7, 1, GOLD); if (inside) { const int n = int(i); spots.push_back({b, [n] { focus = n; press(n); }}); } }
         if (r.options.empty()) continue;
         const int n = int(i);
@@ -573,10 +766,17 @@ void draw(float mx, float my) {
 
     if (popup.open) {
         veil({0, 0, 0, 150});
-        const float line = 42, most = std::min(float(popup.options.size()) * line, h - 190);
-        const Box b{w / 2 - 230, (h - most - 76) / 2, 460, most + 76}, list{b.x + 12, b.y + 60, b.w - 24, most};
+        const float line = 42, wide = popup.notes.empty() ? 460 : 720;
+        std::vector<std::string> notes;
+        for (const std::string &n : popup.notes) for (const std::string &l : lines(n, 18, wide - 48)) notes.push_back(l);
+        const size_t fit = size_t(std::max((h - 190 - float(popup.options.size()) * line) / 23, 1.0f));
+        if (notes.size() > fit) { notes.resize(fit); notes.back() = "..."; }
+        const float above = notes.empty() ? 0 : float(notes.size()) * 23 + 14;
+        const float most = std::min(float(popup.options.size()) * line, h - 190 - above);
+        const Box b{w / 2 - wide / 2, (h - most - above - 76) / 2, wide, most + above + 76}, list{b.x + 12, b.y + 60 + above, b.w - 24, most};
         shape(b, 14, {20, 32, 54, 255}, {12, 20, 36, 255});
         text(shortened(popup.title, 23, b.w - 48), b.x + 24, b.y + 32, 23, GOLD);
+        for (size_t i = 0; i < notes.size(); i++) text(notes[i], b.x + 24, b.y + 68 + float(i) * 23, 18, PALE);
         const float whole = float(popup.options.size()) * line;
         if (popup.scroll > 1e8f) popup.scroll = float(popup.value) * line - most / 2 + line / 2;
         popup.scroll = std::clamp(popup.scroll, 0.0f, std::max(whole - most, 0.0f));
@@ -587,7 +787,7 @@ void draw(float mx, float my) {
             if (o.y > list.y + list.h || o.y + o.h < list.y) continue;
             const bool lit = o.has(mx, my) && list.has(mx, my);
             if (lit || int(i) == popup.value) shape(o, 7, LIT);
-            text(popup.options[i], o.x + 16, o.y + o.h / 2, 21, int(i) == popup.value ? GOLD : PALE);
+            text(shortened(popup.options[i], 21, o.w - 28), o.x + 16, o.y + o.h / 2, 21, int(i) == popup.value ? GOLD : PALE);
             if (list.has(mx, my)) spots.push_back({o, [i] { auto set = popup.set; popup.open = false; set(int(i)); }});
         }
         SDL_RenderSetClipRect(renderer, nullptr);
@@ -598,11 +798,17 @@ void draw(float mx, float my) {
         const Box b{w / 2 - 270, h / 2 - 90, 540, 180};
         shape(b, 14, {20, 32, 54, 255}, {12, 20, 36, 255});
         int n; { std::lock_guard<std::mutex> g(lock); n = percent; }
-        text(say("Preparo il gioco", "Preparing the game"), w / 2, b.y + 44, 30, GOLD, true, MIDDLE);
-        text(say("Converto il tuo swkotor.exe. Succede solo la prima volta.", "Converting your swkotor.exe. This only happens the first time."), w / 2, b.y + 84, 19, PALE, false, MIDDLE);
+        text(doing, w / 2, b.y + 44, 30, GOLD, true, MIDDLE);
+        text(shortened(doing_more, 19, b.w - 40), w / 2, b.y + 84, 19, PALE, false, MIDDLE);
         const Box bar{b.x + 40, b.y + 118, b.w - 80, 12};
         shape(bar, 6, {50, 64, 90, 255}); if (n) shape({bar.x, bar.y, bar.w * float(n) / 100, bar.h}, 6, GOLD);
         text(std::to_string(n) + "%", w / 2, b.y + 152, 18, DIM, false, MIDDLE);
+        if (can_cancel) {
+            const Box o{w / 2 - 70, b.y + b.h + 14, 140, 38};
+            shape(o, 8, o.has(mx, my) ? LIT : CARD);
+            text(cancel ? "..." : say("Annulla", "Cancel"), w / 2, o.y + o.h / 2, 20, GOLD, false, MIDDLE);
+            spots.push_back({o, [] { cancel = true; }});
+        }
     }
 }
 }
@@ -657,6 +863,7 @@ void launcher(std::string first) {
     picture_load(small, icon_png, size_t(icon_png_end - icon_png));
     if (SDL_Surface *icon = small.bits.empty() ? nullptr : SDL_CreateRGBSurfaceWithFormatFrom(small.bits.data(), small.w, small.h, 32, small.w * 4, SDL_PIXELFORMAT_ABGR8888)) { SDL_SetWindowIcon(window, icon); SDL_FreeSurface(icon); }
     if (is_game(folder)) settings_open();
+    if (update_allowed()) { update_clean(); if (look_for_updates()) update_begin(true); }
     make_rows();
     PadState before; Order repeating = UP; u32 again = 0;
     float mx = -1, my = -1; int still = 0, held = -1;       // held: the slider that the mouse moves
@@ -669,7 +876,7 @@ void launcher(std::string first) {
         int ww, wh, pw, ph;
         SDL_GetWindowSize(window, &ww, &wh); SDL_GetRendererOutputSize(renderer, &pw, &ph);
         for (; fresh; fresh = SDL_PollEvent(&e)) switch (e.type) {
-            case SDL_QUIT: if (working != 2) leaving = true; break;
+            case SDL_QUIT: if (working != 2) leaving = true; else if (can_cancel) cancel = true; break;
             case SDL_KEYDOWN: switch (e.key.keysym.sym) {
                 case SDLK_UP: order(UP); break; case SDLK_DOWN: order(DOWN); break; case SDLK_LEFT: order(TO_LEFT); break; case SDLK_RIGHT: order(TO_RIGHT); break;
                 case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: order(OK); break; case SDLK_ESCAPE: order(BACK); break;
@@ -717,7 +924,7 @@ void launcher(std::string first) {
         if (now.connected && std::fabs(now.right[1]) > 0.25f) (popup.open ? popup.scroll : scroll) += now.right[1] * 14;
         before = now;
 
-        work_done(); game_closed();
+        work_done(); game_closed(); downloads_look();
         if (idle && playing == was_playing) continue;
         const float fitting = std::min(float(pw) / 1120, float(ph) / 700);
         if (std::fabs(fitting - scale) > 0.001f) { scale = std::max(fitting, 0.4f); for (Font &f : fonts) { for (auto &g : f.made) if (g.second.texture) SDL_DestroyTexture(g.second.texture); f.made.clear(); } }
@@ -728,5 +935,6 @@ void launcher(std::string first) {
     }
     SDL_DestroyRenderer(renderer); SDL_DestroyWindow(window);
     SDL_Quit();
+    if (restarting && !update_restart()) fprintf(stderr, "the new version does not start: the old one is there again\n");
     while (playing && !played) SDL_Delay(200);      // Steam, Proton and the AppImage end with this program, and the game must not
 }

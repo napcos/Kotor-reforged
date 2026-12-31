@@ -22,7 +22,7 @@ static std::string program, user;
 const std::string &program_place() { return program; }
 const std::string &user_place() { return user; }
 
-static Language language = SYSTEM; static std::string last_game;
+static Language language = SYSTEM; static std::string last_game; static bool updates = true;
 bool italian() {
     static const bool system = [] {
         if (const char *l = getenv("KOTOR_LANGUAGE")) return !std::strncmp(l, "it", 2);
@@ -35,20 +35,71 @@ bool italian() {
 }
 Language language_now() { return language; }
 
-// kotor-reforged.txt: the folder of the game, and in the second line the language of the launcher if the player chose one
+// kotor-reforged.txt: the folder of the game, then the language of the launcher if the player chose one, then "no updates" if it must not look for them
 static void memory_read() {
-    std::string lines[2];
+    std::string lines[3];
     if (FILE *f = fopen((user + "kotor-reforged.txt").c_str(), "r")) {
         char line[4096];
         for (std::string &l : lines) if (fgets(line, sizeof line, f)) { line[strcspn(line, "\r\n")] = 0; l = line; }
         fclose(f);
     }
-    last_game = lines[0]; language = lines[1] == "it" ? ITALIAN : lines[1] == "en" ? ENGLISH : SYSTEM;
+    last_game = lines[0]; language = lines[1] == "it" ? ITALIAN : lines[1] == "en" ? ENGLISH : SYSTEM; updates = lines[2] != "no updates";
 }
 static void memory_write() {
-    if (FILE *f = fopen((user + "kotor-reforged.txt").c_str(), "w")) { fprintf(f, "%s\n%s", last_game.c_str(), language == ITALIAN ? "it\n" : language == ENGLISH ? "en\n" : ""); fclose(f); }
+    if (FILE *f = fopen((user + "kotor-reforged.txt").c_str(), "w")) { fprintf(f, "%s\n%s\n%s", last_game.c_str(), language == ITALIAN ? "it" : language == ENGLISH ? "en" : "", updates ? "" : "no updates\n"); fclose(f); }
 }
 void language_choose(Language l) { language = l; memory_write(); }
+bool look_for_updates() { return updates; }
+void look_for_updates(bool yes) { updates = yes; memory_write(); }
+
+void open_page(const char *address) { if (SDL_OpenURL(address)) note("no browser: %s", SDL_GetError()); }
+// The folder of downloads of a Linux desktop has another name in each language, which is written here
+static std::string linux_downloads(const std::string &home) {
+    std::string found;
+    if (FILE *f = fopen((home + "/.config/user-dirs.dirs").c_str(), "r")) {
+        char line[1024];
+        while (fgets(line, sizeof line, f)) {
+            const std::string l = line, start = "XDG_DOWNLOAD_DIR=\"";
+            if (l.compare(0, start.size(), start)) continue;
+            found = l.substr(start.size(), l.find('"', start.size()) - start.size());
+            if (!found.compare(0, 5, "$HOME")) found = home + found.substr(5);
+#ifdef _WIN32
+            else found = "Z:" + found;
+#endif
+        }
+        fclose(f);
+    }
+    return found.empty() ? home + "/Downloads" : found;
+}
+std::vector<std::string> download_places() {
+    std::vector<std::string> all;
+#ifdef _WIN32
+    static const GUID downloads = {0x374de290, 0x123f, 0x4565, {0x91, 0x64, 0x39, 0xc4, 0x92, 0x5e, 0x46, 0x7b}};
+    PWSTR wide = nullptr;
+    if (SHGetKnownFolderPath(downloads, 0, nullptr, &wide) == S_OK) {
+        char text[MAX_PATH * 2] = {};
+        if (WideCharToMultiByte(CP_ACP, 0, wide, -1, text, sizeof text - 1, nullptr, nullptr)) all.push_back(text);
+    }
+    CoTaskMemFree(wide);
+    // With Wine and Proton the browser is the one of Linux: \??\unix\home\name
+    if (const char *h = getenv("WINEHOMEDIR")) {
+        std::string home = h;
+        for (char &c : home) if (c == '\\') c = '/';
+        const size_t unix_at = home.find("/unix/"), drive = home.find(':');
+        if (unix_at != std::string::npos) all.push_back(linux_downloads("Z:" + home.substr(unix_at + 5)));
+        else if (drive != std::string::npos && drive) all.push_back(linux_downloads(home.substr(drive - 1)));
+    }
+#else
+    if (const char *home = getenv("HOME")) all.push_back(linux_downloads(home));
+#endif
+    std::vector<std::string> unique; std::error_code e;
+    for (const std::string &p : all) {
+        bool twice = false;
+        for (const std::string &u : unique) twice = twice || fs::equivalent(p, u, e);
+        if (!twice && fs::is_directory(p, e)) unique.push_back(p);
+    }
+    return unique;
+}
 
 static bool writable(const std::string &folder) {
     const std::string name = folder + "kotor-reforged.try";
@@ -145,6 +196,13 @@ std::string ask_program() {
     o.lpstrFilter = "swkotor.exe\0*.exe\0"; o.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
     return GetOpenFileNameA(&o) ? text : "";
 }
+std::string ask_archive() {
+    char text[MAX_PATH] = {};
+    OPENFILENAMEA o{};
+    o.lStructSize = sizeof o; o.hwndOwner = GetForegroundWindow(); o.lpstrFile = text; o.nMaxFile = sizeof text;
+    o.lpstrFilter = "zip, 7z, rar\0*.zip;*.7z;*.rar\0"; o.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+    return GetOpenFileNameA(&o) ? text : "";
+}
 int run_program(const std::vector<std::string> &words, void (*line)(const std::string &)) {
     std::string command;
     for (const std::string &w : words) command += (command.empty() ? "" : " ") + quoted(w);
@@ -210,6 +268,9 @@ std::string ask_folder() {          // with the tool of the desktop: KDE or GNOM
 }
 std::string ask_program() {
     return answer(has("kdialog") ? "kdialog --title swkotor.exe --getopenfilename \"$HOME\" '*.exe *.EXE' 2>/dev/null" : "zenity --file-selection --title=swkotor.exe 2>/dev/null");
+}
+std::string ask_archive() {
+    return answer(has("kdialog") ? "kdialog --title Mod --getopenfilename \"$HOME\" '*.zip *.7z *.rar *.ZIP *.7Z *.RAR' 2>/dev/null" : "zenity --file-selection --title=Mod --file-filter='zip, 7z, rar | *.zip *.7z *.rar *.ZIP *.7Z *.RAR' 2>/dev/null");
 }
 int run_program(const std::vector<std::string> &words, void (*line)(const std::string &)) {
     int ends[2];

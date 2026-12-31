@@ -22,5 +22,6 @@ jobs:
       - run: mkdir -p build/srw && cd build/srw && gcc -O2 -w -DHAVE_STRING_H=1 -I../../third_party/srw/udis86-1.7.2 -c ../../third_party/srw/*.c ../../third_party/srw/udis86-1.7.2/libudis86/*.c && g++ -std=c++20 -O2 -w -DHAVE_STRING_H=1 -I../../third_party/srw/udis86-1.7.2 -c ../../third_party/srw/*.cpp && g++ *.o -o srw && ls -l srw.exe
       - run: tools/ffmpeg.sh windows
       - run: tools/glslang.sh windows
+      - run: tools/libarchive.sh windows
       - run: cmake -B build/windows -G Ninja && cmake --build build/windows && cp /mingw64/bin/SDL2.dll build/windows/
       - run: objdump -p build/windows/kotor-reforged.exe | grep -E "DLL Name|ImageBase"; objdump -p build/windows/SDL2.dll | grep "DLL Name"

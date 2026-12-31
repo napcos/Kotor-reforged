@@ -21,7 +21,12 @@ std::string find_game();                        // the last one, or where GOG an
 void remember_game(const std::string &folder);
 std::string ask_folder();                       // with the dialog of the system; "" when given up
 std::string ask_program();                      // a swkotor.exe
+std::string ask_archive();                      // a zip, 7z or rar with a mod
 bool can_ask();
+void open_page(const char *address);            // in the browser
+std::vector<std::string> download_places();     // where browsers put files
+bool look_for_updates();                        // by itself, when the launcher opens
+void look_for_updates(bool yes);                // and remembers it
 std::string quoted(const std::string &word);     // for a command line of Windows
 // Runs a program without a window of its own, and gives each line that it writes
 int run_program(const std::vector<std::string> &words, void (*line)(const std::string &));
