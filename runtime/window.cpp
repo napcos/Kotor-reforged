@@ -234,7 +234,7 @@ static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 s
         VideoTurn turn;
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24); SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
         SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
-        n.sdl = SDL_CreateWindow(title ? title : "", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, display().width, display().height,
+        n.sdl = SDL_CreateWindow(title ? title : "", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, display().window_width, display().window_height,
                                  window_kind | SDL_WINDOW_HIDDEN | (display().full ? u32(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0));
     }
     if (!n.sdl) stop("cannot open a window: %s", SDL_GetError());
@@ -354,7 +354,7 @@ static u32 win_GetMonitorInfoA(u32, u32 *i) { Rect r; win_GetWindowRect(0, &r); 
 // One size for the movies, and then the sizes to choose from in the options: the same size for the game, see display.cpp
 static u32 win_EnumDisplaySettingsA(const char *, u32 index, u8 *m) {   // DEVMODEA: 156 bytes
     if (!SDL_WasInit(SDL_INIT_VIDEO)) SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
-    const auto &sizes = picture_sizes();
+    const auto &sizes = offered_sizes();
     SDL_Point p{display().game_width, display().game_height};
     u32 frequency = 60;
     if (index >= 0xfffffffe) { SDL_DisplayMode d{}; SDL_GetDesktopDisplayMode(0, &d); p = {mode_width ? mode_width : d.w, mode_height ? mode_height : d.h}; }
@@ -374,7 +374,7 @@ static u32 win_ChangeDisplaySettingsA(const u8 *m, u32) {
     mode_width = i32(v[1]); mode_height = i32(v[2]);
     note("display mode %dx%d, %u", mode_width, mode_height, v[4]);
     if (mode_width == display().game_width && mode_height == display().game_height && v[4] >= 60) {
-        picture_size_choose(v[4] - 60);
+        offered_size_choose(v[4] - 60);
         if (!display().full) if (SDL_Window *w = sdl_window()) {
             const PictureSize &s = picture_sizes()[picture_size()];
             VideoTurn turn;

@@ -1,5 +1,6 @@
 // kotor-reforged               shows the launcher
 // kotor-reforged [game folder] plays; needs kotor.img, made by tools/convert.py or by the launcher
+#include "version.hpp"
 #include "files.hpp"
 #include "launcher.hpp"
 #include <SDL.h>
@@ -61,6 +62,7 @@ int main(int argc, char **argv) {
     }
     const std::string folder = game.empty() ? find_game() : game;
     if (!is_game(folder)) stop(say("in \"%s\" non c'è il gioco: serve la cartella con il file chitin.key", "no game in \"%s\": give its folder, the one with chitin.key"), folder.c_str());
+    note("KOTOR Reforged %s", VERSION);
     note("game in %s", folder.c_str());
     const std::string image = find_image();
     if (image.empty()) stop("%s", say("manca kotor.img: avvia il programma senza indicare la cartella e premi Gioca", "no kotor.img: start the program without a folder and press Play"));
@@ -73,5 +75,6 @@ int main(int argc, char **argv) {
     faults_start();
     note("starting at %s", where(entry).c_str());
     call(entry);
-    return 0;
+    fflush(nullptr);
+    std::_Exit(0);                                    // not return: threads of the game still wait for work, and the end of the program would wait for them
 }

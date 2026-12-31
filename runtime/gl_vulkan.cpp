@@ -638,9 +638,11 @@ static bool main_view(const Context &x, const Target &t) {
     const Matrix &p = x.projection.back();
     return !x.pbuffer && p.m[11] == -1 && p.m[0] > 0 && p.m[5] > 0 && x.s.viewport[2] >= i32(t.game_width) - 2 && x.s.viewport[3] * 2 > i32(t.game_height) && x.modelview.size() > 1 && t.zoom == 1;
 }
+static bool rays_begun;                     // in this picture
 static void scene_done(Context &x) {
     if (!rays_waiting() || !x.window || x.pbuffer) return;
     rays_draw(*target_of(x.window), scene_view);
+    rays_begun = true;
     bound.frame = ~0u;                      // the command buffer has other things now
 }
 enum Part { SOLID, STENCIL_SHADOW, OTHER };
@@ -833,20 +835,24 @@ static VkFormat array_format(const Array &a) {
     }
 }
 // Some characters have parts that glow, drawn with the rest of them: other solid things follow, and the rays have to wait for them.
-// What is really transparent comes later, when the game no longer looks at the stencil of its shadows; without those shadows, the
-// light on it tells the two apart
-static bool scene_shadows;                  // the game has drawn its shadows in this picture
+// What is really transparent comes later, when the game no longer looks at the stencil of its shadows and has turned its lights off
+struct Started { bool blend, depth, write, stencil, lighting, color, main; };
+static Started rays_started;                // by a draw of this kind
+static u32 late_pieces;                     // solid things that came after that, so without rays
 static bool glow_of_thing(Context &x) {
     const State &s = x.s;
-    return s.on.blend && s.on.depth && !s.depth.write && s.color.mask[0] && (scene_shadows ? s.on.stencil : s.on.lighting) && main_view(x, *target_now(x));
+    return s.on.blend && s.on.depth && !s.depth.write && s.color.mask[0] && (s.on.stencil || s.on.lighting) && main_view(x, *target_now(x));
 }
 // Before anything is drawn. False: not to be drawn, because rays make those shadows
 static bool scene_before(Context &x) {
     if (!rays_waiting()) return true;
     const Part p = part_of(x, *target_now(x));
-    if (p == STENCIL_SHADOW) scene_shadows = true;
     if (p == STENCIL_SHADOW && ray_settings().shadows) return false;
-    if (p == OTHER && !glow_of_thing(x)) scene_done(x);
+    if (p == OTHER && !glow_of_thing(x)) {
+        const State &s = x.s;
+        rays_started = {s.on.blend, s.on.depth, s.depth.write, s.on.stencil, s.on.lighting, s.color.mask[0], main_view(x, *target_now(x))};
+        scene_done(x);
+    }
     return true;
 }
 static void draw_arrays(Context &x, u32 mode, u32 low_index, u32 high_index, const u32 *index, u32 count) {
@@ -854,6 +860,7 @@ static void draw_arrays(Context &x, u32 mode, u32 low_index, u32 high_index, con
     if (!count || !target_now(x)) return;
     if (!scene_before(x)) return;
     if (!ready(x, h)) return;
+    if (rays_begun && part_of(x, *target_now(x)) == SOLID) late_pieces++;
     if (ray_settings().quality && rays_possible() && part_of(x, *target_now(x)) == SOLID) scene_arrays(x, h, *target_now(x), mode, low_index, high_index, index, count);
     Input in[SLOTS];
     struct Group { u32 from, end, stride; } groups[SLOTS];
@@ -1016,7 +1023,12 @@ static Context &cx() {
 static void swap(SDL_Window *w) {
     TURN;
     for (auto &c : contexts) if (c && c->window == w) scene_done(*c);
-    scene_shadows = false;
+    static int told;
+    if (late_pieces && told < 20) {
+        const Started &r = rays_started;
+        told++; note("rays: %u things came too late, after blend %d depth %d write %d stencil %d lighting %d color %d main %d", late_pieces, r.blend, r.depth, r.write, r.stencil, r.lighting, r.color, r.main);
+    }
+    late_pieces = 0; rays_begun = false;
     rays_end();
     Target &t = *target_of(w);
     if (int(t.game_width) == display().game_width && int(t.game_height) == display().game_height) menu_zoom = t.zoom;

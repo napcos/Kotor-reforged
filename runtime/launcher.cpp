@@ -2,6 +2,7 @@
 #include "display.hpp"
 #include "files.hpp"
 #include "launcher.hpp"
+#include "version.hpp"
 #include "pad.hpp"
 #include "settings.hpp"
 #include <SDL.h>
@@ -162,25 +163,30 @@ struct Row {
 };
 enum Page { GAME, VIDEO, SOUND, CONTROLLER, PAGES };
 struct Settings {
-    int size = 0, interface_size = 75, full = 1, smooth = 0, vsync = 1, aniso = 1, effects = 1, shadows = 1, soft = 1, grass = 1, textures = 2, brightness = 57, echo = 1;
+    int format = 0, size = 0, interface_size = 75, full = 1, smooth = 0, vsync = 1, aniso = 1, effects = 1, shadows = 1, soft = 1, grass = 1, textures = 2, brightness = 57, echo = 1;
     int rays = 0, ray_shadows = 1, ray_mirrors = 1, ray_light = 1;
     PadSettings pad;
 } chosen;
-std::vector<PictureSize> sizes;                 // [0]: the one of the screen
+std::vector<PictureSize> sizes;                 // of the chosen format. [0]: the largest that fits in the screen, written 0x0
 std::string folder, message; bool bad;          // message: at the bottom; bad: in red
 const char *const VIDEO_PART = "Graphics Options", *const SOUND_PART = "Sound Options", *const OUR_PART = "KOTOR Reforged";
 
+PictureSize screen_now() { SDL_DisplayMode m{1920, 1080}; SDL_GetDesktopDisplayMode(0, &m); return {m.w, m.h}; }
+void sizes_make(int format) {
+    const PictureSize whole = largest_picture(format, screen_now());
+    sizes = {{0, 0}};
+    for (PictureSize z : sizes_of_format(format, screen_now())) if (z.width != whole.width || z.height != whole.height) sizes.push_back(z);
+}
 void settings_open() {
     files_start(folder.c_str(), reforged_places());
     Settings s;
-    SDL_DisplayMode m{1920, 1080};
-    SDL_GetDesktopDisplayMode(0, &m);
-    sizes = {{0, 0}};
-    for (int h : {600, 720, 768, 900, 1080, 1200, 1440, 1800, 2160, 2880}) if (h <= 2 * m.h && h != m.h) sizes.push_back({(m.w * h + m.h / 2) / m.h, h});
+    s.format = format_from_settings();
+    sizes_make(s.format);
     PictureSize now{};
     if (std::sscanf(setting(OUR_SETTINGS, OUR_PART, "Resolution").c_str(), "%dx%d", &now.width, &now.height) == 2 && now.width >= 320 && now.height >= 240) {
         for (size_t i = 1; i < sizes.size(); i++) if (sizes[i].width == now.width && sizes[i].height == now.height) s.size = int(i);
-        if (!s.size) { s.size = int(sizes.size()); sizes.push_back(now); }
+        const PictureSize whole = largest_picture(s.format, screen_now());
+        if (!s.size && of_format(now, s.format) && (now.width != whole.width || now.height != whole.height)) { s.size = int(sizes.size()); sizes.push_back(now); }
     }
     s.interface_size = std::clamp(setting(OUR_SETTINGS, OUR_PART, "Interface", 75), 25, 100);
     auto ours = [](const char *name, int &v, int high) { v = std::clamp(setting(OUR_SETTINGS, OUR_PART, name, v), 0, high); };
@@ -197,7 +203,7 @@ bool settings_save() {
     const Settings &s = chosen;
     auto n = [](int v) { return std::to_string(v); };
     const PictureSize size = sizes[size_t(s.size)];
-    bool good = settings_change(OUR_SETTINGS, OUR_PART, {{"Resolution", n(size.width) + "x" + n(size.height)}, {"Interface", n(s.interface_size)}, {"Launcher", "1"},
+    bool good = settings_change(OUR_SETTINGS, OUR_PART, {{"Format", formats[s.format].name}, {"Resolution", n(size.width) + "x" + n(size.height)}, {"Interface", n(s.interface_size)}, {"Launcher", "1"},
                                                               {"RayTracing", n(s.rays)}, {"RayShadows", n(s.ray_shadows)}, {"RayReflections", n(s.ray_mirrors)}, {"RayLight", n(s.ray_light)}}) && s.pad.write();
     good = good && settings_change(GAME_SETTINGS, VIDEO_PART, {{"FullScreen", n(s.full)}, {"Anti Aliasing", n(s.smooth)}, {"V-Sync", n(s.vsync)}, {"Anisotropy", n(s.aniso)}, {"Frame Buffer", n(s.effects)}, {"Shadows", n(s.shadows)},
                                                                  {"Soft Shadows", n(s.soft)}, {"Grass", n(s.grass)}, {"Texture Quality", n(s.textures)}, {"Brightness", n(s.brightness)}});
@@ -359,10 +365,13 @@ void make_rows() {
                                              : say("Premi Gioca per cominciare.", "Press Play to begin."), {}, 0, false, nullptr, nullptr});
     } else if (!has) rows.push_back({say("Scegli prima la cartella del gioco", "Choose the game folder first"), say("Le impostazioni sono salvate lì.", "The settings are saved there."), {}, 0, false, nullptr, [] { page = GAME; focus = 0; }});
     else if (page == VIDEO) {
-        SDL_DisplayMode m{};
-        SDL_GetDesktopDisplayMode(0, &m);
+        auto written = [](PictureSize z) { return std::to_string(z.width) + " x " + std::to_string(z.height); };
+        const PictureSize screen = screen_now(), whole = largest_picture(s.format, screen);
+        rows.push_back(choice(say("Formato", "Aspect ratio"), of_format(screen, s.format) ? say("La forma dell'immagine", "The shape of the picture")
+                                  : say("Diverso da quello dello schermo: con bande nere", "Not the one of the desktop: with black bars"),
+                              {say("Dello schermo", "Desktop"), formats[1].name, formats[2].name, formats[3].name}, s.format, [&s](int i) { s.format = i; s.size = 0; sizes_make(i); }));
         std::vector<std::string> o;
-        for (const PictureSize &z : sizes) o.push_back(z.width ? std::to_string(z.width) + " x " + std::to_string(z.height) : say("Dello schermo (", "Desktop (") + std::to_string(m.w) + " x " + std::to_string(m.h) + ")");
+        for (const PictureSize &z : sizes) o.push_back(z.width ? written(z) : (of_format(screen, s.format) ? say("Dello schermo (", "Desktop (") : std::string(say("Massima (", "Largest ("))) + written(whole) + ")");
         rows.push_back(choice(say("Risoluzione", "Resolution"), say("Oltre quella dello schermo: più pulita, ma più pesante", "Higher than the desktop: cleaner, but slower"), o, s.size, [&s](int i) { s.size = i; }));
         rows.push_back(yes_no(say("Schermo intero", "Full screen"), "", s.full));
         rows.push_back(number(say("Grandezza di scritte e icone", "Text and icon size"), say("100%: come nel gioco originale a 800x600", "100%: same as the original game at 800x600"), s.interface_size, 25, 100, 5, "%"));
@@ -494,6 +503,7 @@ void draw(float mx, float my) {
         if (free) spots.push_back({b, [i] { page = Page(i); scroll = 0; focus = -1; }});
     }
     const Box start{24, h - 92, SIDE - 48, 64};
+    text(std::string(say("Versione ", "Version ")) + VERSION, SIDE / 2, start.y - 18, 16, DIM, false, MIDDLE);
     const bool over = free && !playing && (start.has(mx, my) || (focus == -2 && keys_used));
     if (over) shape({start.x - 3, start.y - 3, start.w + 6, start.h + 6}, 12, {255, 226, 170, 120});
     if (playing) shape(start, 10, LIT); else shape(start, 10, over ? SDL_Color{246, 208, 138, 255} : GOLD, {168, 122, 62, 255});

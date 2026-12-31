@@ -16,14 +16,14 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 `kotor-reforged` opens on a launcher, in English and Italian, for mouse, keyboard or controller:
 
 - **Game**: finds the folder of the game (GOG or Steam) or asks for it, and chooses the language of the launcher.
-- **Video**: resolution, full screen, size of text and icons, ray tracing, antialiasing, anisotropic filtering, V-Sync, effects, shadows, grass, textures, brightness.
+- **Video**: aspect ratio (the one of the screen, 16:9, 16:10 or 21:9) and its resolutions, full screen, size of text and icons, ray tracing, antialiasing, anisotropic filtering, V-Sync, effects, shadows, grass, textures, brightness.
 - **Sound**: the echo of rooms.
 - **Controller**: PlayStation, Xbox or Steam button names, sticks, camera, and a command for every button.
 - **Play**: the first time it converts your `swkotor.exe`, showing how far it is, then starts the game. The launcher stays open while you play: when you close the game you can change the settings and play again. If you close the launcher, the game goes on.
 
 ## What it adds
 
-- Full screen at the resolution of the monitor, wide screens included (16:9, 16:10 and wider), with the scene wider instead of stretched. The resolution can be chosen in the game options.
+- Full screen at the resolution of the monitor, wide screens included (16:9, 16:10 and wider), with the scene wider instead of stretched. The aspect ratio and the resolution can be chosen in the launcher and in the game options.
 - A Vulkan renderer written for this project, in place of the old OpenGL drivers.
 - The advanced graphics options of the game: antialiasing 2x and 4x, frame buffer effects, soft shadows.
 - [Ray tracing](#ray-tracing), on graphics cards that have it: shadows, reflections and indirect light.
@@ -96,7 +96,8 @@ The launcher has them all. It writes those of the original game in `swkotor.ini`
 
 | Name | Meaning |
 | --- | --- |
-| `Resolution=0x0` | Resolution of the picture, such as `1920x1080`. `0x0` is the one of the monitor. Also in the game: Options, Graphics, Screen resolution |
+| `Format=Screen` | Shape of the picture: `Screen`, `16:9`, `16:10` or `21:9`. If it is not the one of the monitor, black bars fill the rest. Also in the game: Options, Graphics, Aspect ratio, for the next start |
+| `Resolution=0x0` | Resolution of the picture, such as `1920x1080`. `0x0` is the largest of that shape that the monitor can show. Also in the game: Options, Graphics, Screen resolution |
 | `[Controller]` | `Enabled`, `Labels` (`Auto`, `Xbox`, `PlayStation`, `Steam`), `DeadZone` and `Sensitivity` in percent, `InvertX`, `InvertY`, `SwapSticks`, and a command for each button, alone or with the left shoulder (`LB+A=Inventory`) |
 | `Interface=75` | Size of text and icons during play, from 25 to 100. 100 is as large as in the original game at 800x600 |
 | `RayTracing=0` | [Ray tracing](#ray-tracing): 0 off, 1 low, 2 medium, 3 high |

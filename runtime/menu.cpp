@@ -1,6 +1,7 @@
-// Ray tracing in the advanced graphics options of the game. The panel has six rows, made by the original from its own file;
+// Ray tracing in the advanced graphics options of the game, and the format of the picture in the graphics options. The first panel has six rows, made by the original from its own file;
 // ours are four more, copies of rows of that file with other words, so they look like the rest whatever file there is.
 #include "menu.hpp"
+#include "display.hpp"
 #include "files.hpp"
 #include "rays.hpp"
 #include <algorithm>
@@ -18,6 +19,7 @@ enum { HOVER = 0, PRESS = 0x27 };
 
 enum { QUALITY, LESS, MORE, SHADOWS, MIRRORS, LIGHT, PARTS };
 struct Rows { u32 panel = 0, part[PARTS] = {}, table = 0; RaySettings before; } rows;
+struct { u32 panel = 0, button = 0, table = 0; } shape;         // the format, in the graphics options
 const Extent *place;            // for the part that is being made
 
 // ---- Words, in the language of the game: Italian, or English
@@ -111,39 +113,87 @@ void panel_end(Guest &g) {      // the first of the functions of the panel: our 
     g.eip = *at<u32>(PANEL_TABLE);
 }
 u32 address(const char *name, Handler h) { return import_dynamic(name, h); }
-void on(u32 part, u32 event, u32 function) { call_method(guest_function(ON), part, event, rows.panel, function); }
+void on(u32 panel, u32 part, u32 event, u32 function) { call_method(guest_function(ON), part, event, panel, function); }
+
+// ---- The format
+constexpr u32 GRAPHICS_TABLE = 0x7586f8, GRAPHICS_DESCRIPTION = 0x444, GRAPHICS_DESCRIBE = 0x6dee40;
+void shape_text() {
+    const int f = format_chosen();
+    write(shape.button, std::string(say("Formato: ", "Aspect ratio: ")) + (f ? formats[f].name : say("schermo", "screen")));
+}
+void shape_help() {
+    write_text(shape.panel + GRAPHICS_DESCRIPTION, say("Il formato dell'immagine: quello dello schermo, 16:9, 16:10 o 21:9. In Risoluzione video ci sono le risoluzioni del formato scelto.\n\nSe non è quello dello schermo, restano delle bande nere.\n\nIl nuovo formato vale dal prossimo avvio del gioco.",
+                                                     "The shape of the picture: the one of the screen, 16:9, 16:10 or 21:9. Screen Resolution shows the resolutions of the chosen one.\n\nIf it is not the one of the screen, black bars fill the rest.\n\nA new shape is used from the next start of the game."));
+    call_method(guest_function(GRAPHICS_DESCRIBE), shape.panel, ~0u);
+}
+void shape_hover(Guest &g) { if (shape.panel) shape_help(); done(g); }
+void shape_press(Guest &g) {
+    if (shape.panel && *at<u32>(shape.button + DOWN)) {
+        format_choose((format_chosen() + 1) % 4);
+        call_method(guest_function(SOUND), *at<u32>(shape.panel + 0x18), 1u);
+        shape_text(); shape_help();
+    }
+    done(g);
+}
+void shape_end(Guest &g) {
+    if (shape.panel == g.ecx) {
+        const u32 panel = g.ecx, table = shape.table;
+        method(shape.button, 0, 1u);
+        *at<u32>(panel) = GRAPHICS_TABLE;
+        guest_free(table);
+        shape = {};
+        g.ecx = panel;
+    }
+    g.eip = *at<u32>(GRAPHICS_TABLE);
+}
 
 // ---- Making it
+constexpr Extent SHAPE{60, 189, 240, 22};              // under the resolution
 constexpr int FIRST = 90, STEP = 40, CLOSE = 30, ROWS = 6;
+u32 make_part(u32 panel, const char *like, u32 size, u32 make, const Extent &e) {
+    const u32 p = u32(call(guest_function(NEW), size));
+    std::memset(at(p), 0, size);
+    call_method(guest_function(make), p);
+    if (make == MAKE_BOX) *at<u32>(p) = BOX_TABLE;
+    place = &e;
+    { Words name(like); call_method(guest_function(LOAD), panel, p, name.at_, 0u); }
+    place = nullptr;
+    *at<u32>(p + 0x50) = *at<u32>(panel + 0x24);            // its own number, the next one
+    call_method(guest_function(LIST_ADD), panel + 0x20, p);
+    return p;
+}
+u32 own_end(u32 panel, u32 original, u32 end) {             // the functions of this panel, with our own end
+    const u32 table = guest_alloc(0x100);
+    std::memcpy(at(table), at(original), 0x100);
+    *at<u32>(table) = end;
+    return *at<u32>(panel) = table;
+}
+void add_shape(u32 panel) {
+    shape.panel = panel;
+    shape.button = make_part(panel, "BTN_RESOLUTION", BUTTON_SIZE, MAKE_BUTTON, SHAPE);
+    shape.table = own_end(panel, GRAPHICS_TABLE, address("shape_end", shape_end));
+    on(panel, shape.button, HOVER, address("shape_hover", shape_hover)); on(panel, shape.button, PRESS, address("shape_press", shape_press));
+    shape_text();
+}
 void add_rows(u32 panel) {
     rows = {}; rows.panel = panel; rows.before = ray_settings();
     static const struct { const char *like; u32 size, make; Extent e; } kinds[PARTS] = {
         {"BTN_TEXQUAL", BUTTON_SIZE, MAKE_BUTTON, {80, 0, 200, CLOSE}}, {"BTN_TEXQUALLEFT", BUTTON_SIZE, MAKE_BUTTON, {60, 2, 24, 25}}, {"BTN_TEXQUALRIGHT", BUTTON_SIZE, MAKE_BUTTON, {276, 2, 24, 25}},
         {"CB_FRAMEBUFF", BOX_SIZE, MAKE_BOX, {60, CLOSE, 240, CLOSE}}, {"CB_FRAMEBUFF", BOX_SIZE, MAKE_BOX, {60, 2 * CLOSE, 240, CLOSE}}, {"CB_FRAMEBUFF", BOX_SIZE, MAKE_BOX, {60, 3 * CLOSE, 240, CLOSE}}};
     for (int i = 0; i < PARTS; i++) {
-        const u32 p = u32(call(guest_function(NEW), kinds[i].size));
-        std::memset(at(p), 0, kinds[i].size);
-        call_method(guest_function(kinds[i].make), p);
-        if (kinds[i].make == MAKE_BOX) *at<u32>(p) = BOX_TABLE;
         Extent e = kinds[i].e;
         e.top += FIRST + ROWS * CLOSE;
-        place = &e;
-        { Words name(kinds[i].like); call_method(guest_function(LOAD), panel, p, name.at_, 0u); }
-        place = nullptr;
-        *at<u32>(p + 0x50) = *at<u32>(panel + 0x24);        // its own number, the next one
-        call_method(guest_function(LIST_ADD), panel + 0x20, p);
+        const u32 p = make_part(panel, kinds[i].like, kinds[i].size, kinds[i].make, e);
         rows.part[i] = p;
     }
-    rows.table = guest_alloc(0x100);        // the functions of this panel, with our own end
-    std::memcpy(at(rows.table), at(PANEL_TABLE), 0x100);
-    *at<u32>(rows.table) = address("menu_end", panel_end);
-    *at<u32>(panel) = rows.table;
+    rows.table = own_end(panel, PANEL_TABLE, address("menu_end", panel_end));
 }
 // Closes the file of a panel, when all its parts have been made
 void panel_loaded(Guest &g) {
     const u32 panel = g.ecx;
     if (*at<u32>(panel + FLAGS) & 2) {
         if (*at<u32>(panel) == PANEL_TABLE && !rows.panel) add_rows(panel);
+        if (*at<u32>(panel) == GRAPHICS_TABLE && !shape.panel) add_shape(panel);
         const u32 file = *at<u32>(panel + 0x2c);
         call_method(guest_function(0x409b80), file);
         if (file) method(file, 0, 1u);
@@ -162,8 +212,8 @@ void open_panel(Guest &g) {
         call_method(guest_function(MAKE_PANEL), panel, manager, self);
         if (rows.panel == panel) {
             write(rows.part[SHADOWS], say("Ombre RT", "RT shadows")); write(rows.part[MIRRORS], say("Riflessi RT", "RT reflections")); write(rows.part[LIGHT], say("Luce indiretta RT", "RT indirect light"));
-            for (int i = 0; i < PARTS; i++) { on(rows.part[i], HOVER, address("menu_hover", hover)); on(rows.part[i], PRESS, address("menu_press", press)); }
-            on(panel + DEFAULT_BUTTON, PRESS, address("menu_defaults", defaults)); on(panel + CANCEL_BUTTON, PRESS, address("menu_cancel", cancel));
+            for (int i = 0; i < PARTS; i++) { on(rows.panel, rows.part[i], HOVER, address("menu_hover", hover)); on(rows.panel, rows.part[i], PRESS, address("menu_press", press)); }
+            on(panel, panel + DEFAULT_BUTTON, PRESS, address("menu_defaults", defaults)); on(panel, panel + CANCEL_BUTTON, PRESS, address("menu_cancel", cancel));
             refresh();
         }
         call_method(guest_function(SHOW_PANEL), manager, panel, 3u, 1u);
@@ -175,6 +225,11 @@ Replacements replacements(list, std::size(list));
 }
 
 void menu_extent(const char *panel, Extent &e) {
+    if (!strncasecmp(panel, "optgraphics", 16)) {
+        if (place) e = *place;
+        else if (e.top >= 180 && e.top < 300 && e.left + e.width <= 310) e.top += 30;     // shadows and grass make room for the format
+        return;
+    }
     if (strncasecmp(panel, "optgraphicsadv", 16)) return;
     if (place) { e = *place; return; }
     // The rows of the original move closer to each other

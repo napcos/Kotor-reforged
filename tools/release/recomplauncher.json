@@ -68,6 +68,32 @@
   ],
   "settings": [
     {
+      "id": "format",
+      "label": "Aspect Ratio",
+      "group": "Video",
+      "in": "reforged",
+      "help": "Choose a resolution of the same shape. If it is not the one of the desktop, black bars fill the rest.",
+      "choices": [
+        {
+          "label": "Desktop",
+          "set": { "KOTOR Reforged/Format": "Screen" }
+        },
+        {
+          "label": "16:9",
+          "set": { "KOTOR Reforged/Format": "16:9" }
+        },
+        {
+          "label": "16:10",
+          "set": { "KOTOR Reforged/Format": "16:10" }
+        },
+        {
+          "label": "21:9",
+          "set": { "KOTOR Reforged/Format": "21:9" }
+        }
+      ],
+      "defaults": { "KOTOR Reforged/Format": "Screen" }
+    },
+    {
       "id": "resolution",
       "label": "Resolution",
       "group": "Video",
@@ -79,20 +105,60 @@
           "set": { "KOTOR Reforged/Resolution": "0x0" }
         },
         {
-          "label": "1280 x 720",
+          "label": "1280 x 720 (16:9)",
           "set": { "KOTOR Reforged/Resolution": "1280x720" }
         },
         {
-          "label": "1920 x 1080",
+          "label": "1920 x 1080 (16:9)",
           "set": { "KOTOR Reforged/Resolution": "1920x1080" }
         },
         {
-          "label": "2560 x 1440",
+          "label": "2560 x 1440 (16:9)",
           "set": { "KOTOR Reforged/Resolution": "2560x1440" }
         },
         {
-          "label": "3840 x 2160",
+          "label": "3840 x 2160 (16:9)",
           "set": { "KOTOR Reforged/Resolution": "3840x2160" }
+        },
+        {
+          "label": "1280 x 800 (16:10)",
+          "set": { "KOTOR Reforged/Resolution": "1280x800" }
+        },
+        {
+          "label": "1680 x 1050 (16:10)",
+          "set": { "KOTOR Reforged/Resolution": "1680x1050" }
+        },
+        {
+          "label": "1920 x 1200 (16:10)",
+          "set": { "KOTOR Reforged/Resolution": "1920x1200" }
+        },
+        {
+          "label": "2560 x 1600 (16:10)",
+          "set": { "KOTOR Reforged/Resolution": "2560x1600" }
+        },
+        {
+          "label": "3840 x 2400 (16:10)",
+          "set": { "KOTOR Reforged/Resolution": "3840x2400" }
+        },
+        {
+          "label": "1720 x 720 (21:9)",
+          "set": { "KOTOR Reforged/Resolution": "1720x720" }
+        },
+        {
+          "label": "2560 x 1080 (21:9)",
+          "set": { "KOTOR Reforged/Resolution": "2560x1080" }
+        },
+        {
+          "label": "3440 x 1440 (21:9)",
+          "set": { "KOTOR Reforged/Resolution": "3440x1440" }
+        },
+        {
+          "label": "3840 x 1600 (21:9)",
+          "set": { "KOTOR Reforged/Resolution": "3840x1600" }
+        },
+        {
+          "label": "5120 x 2160 (21:9)",
+          "set": { "KOTOR Reforged/Resolution": "5120x2160" }
         }
       ],
       "defaults": { "KOTOR Reforged/Resolution": "0x0" }
