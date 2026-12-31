@@ -4,9 +4,11 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 bool menus_on();                                // Menus=1 in our settings
 std::string menus_folder();                     // where the changed panels and the pictures were made, for the files of the game; "" when it is off
 void menus_loaded(u32 panel, const char *name); // all the controls of this panel are there, and its file is still open: adds our frames
+std::vector<u32> menus_frames(u32 panel);        // the ones made for it
 struct MenuSpace { int width, height; float scale; };       // a menu fills the screen: how large it is for the game, and pixels for each unit
 MenuSpace menu_space();
 void menus_draw(const std::string &folder, float scale);

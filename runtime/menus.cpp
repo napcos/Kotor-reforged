@@ -5,6 +5,7 @@
 // The frames behind groups of controls are more labels, added to the files; we make them when a panel is loaded.
 #include "menus.hpp"
 #include "title.hpp"
+#include "talk.hpp"
 #include "display.hpp"
 #include "gff.hpp"
 #include "launcher.hpp"
@@ -255,7 +256,17 @@ void main_menu(Panel &p) {
     p.place("LBL_LUCAS", {right - 44, p.space.height - 64, 44, 44}); p.place("LBL_BW", {right - 44 - 108, p.space.height - 54, 96, 24});
     p.words("LBL_NEWCONTENT", {x + w + GAP, p.space.height - 64, 300, 44}, SMALL, LEFT, SOFT);
 }
-const std::map<std::string, void (*)(Panel &)> own = {{"mainmenu", main_menu}, {"top", tabs}, {"inventory", inventory}, {"equip", equipment}, {"character", character}, {"abilities", abilities}, {"messages", messages}, {"journal", journal}, {"map", map}, {"optionsingame", options_menu}};
+// What is said, and the answers. Their places are found while they are shown: see talk.cpp
+void dialog(Panel &p) {
+    if (Struct *c = p.find("LBL_MESSAGE")) p.words(*c, "fnt_d16x16", TOP_LEFT, WHITE);
+    if (Struct *c = p.find("LB_REPLIES")) {
+        c->get("LEFTSCROLLBAR", 0).data.assign(4, 0);
+        if (Struct *s = c->part("SCROLLBAR")) set_extent(*s, {532, 0, 12, 98});
+        if (Struct *r = c->part("PROTOITEM")) set_extent(*r, {0, 0, 528, 19});
+    }
+    for (int i = 0; i < 2; i++) p.frame({0, 0, 544, 100}, "p");
+}
+const std::map<std::string, void (*)(Panel &)> own = {{"mainmenu", main_menu}, {"dialog", dialog}, {"top", tabs}, {"inventory", inventory}, {"equip", equipment}, {"character", character}, {"abilities", abilities}, {"messages", messages}, {"journal", journal}, {"map", map}, {"optionsingame", options_menu}};
 
 // All the others keep their places: only the colours of the words change
 void recolor(Struct &s) {
@@ -277,7 +288,7 @@ void recolor(Struct &s) {
 // The other panels as large as a menu keep their places. The picture behind them has frames and lines of the original: ours
 // is a plain sheet around the controls, and the buttons and lists that had their frame only in that picture get their own
 bool same(const std::string &n, std::initializer_list<const char *> list) { return std::any_of(list.begin(), list.end(), [&](const char *s) { return n == s; }); }
-bool special(const std::string &n) { return n.rfind("pazaak", 0) == 0 || same(n, {"computer", "computercamera", "galaxymap", "loadscreen", "startscreen", "splashscreen", "ntscpat", "credits", "fade", "titlemovie", "dialog", "areatransition", "debug", "barkbubble"}); }
+bool special(const std::string &n) { return n.rfind("pazaak", 0) == 0 || same(n, {"computer", "computercamera", "galaxymap", "loadscreen", "startscreen", "splashscreen", "ntscpat", "credits", "fade", "titlemovie", "areatransition", "debug", "barkbubble"}); }
 void plain(Struct &top, const std::string &name) {
     gff::Field *f = top.find("CONTROLS"); Struct *e = top.part("EXTENT");
     if (!f || !e) return;
@@ -321,7 +332,7 @@ void make_panels(const std::string &folder) {
         Struct top;
         if (!gff::read(bytes, top) || !top.find("CONTROLS")) continue;
         recolor(top);
-        if (const auto i = own.find(name.rfind("mainmenu", 0) == 0 ? "mainmenu" : name); i != own.end()) { Panel p(top); i->second(p); }
+        if (const auto i = own.find(name.rfind("mainmenu", 0) == 0 ? "mainmenu" : name); i != own.end()) { Panel p(top, name != "dialog"); i->second(p); }
         else if (!special(name)) plain(top, name);
         for (const Struct &c : top.find("CONTROLS")->list) if (c.text("TAG").rfind("RF_", 0) == 0) frame_counts[name]++;
         const std::string out = gff::write("GUI ", top);
@@ -357,6 +368,7 @@ constexpr u32 NEW = 0x6fa7e6, MAKE_LABEL = 0x41acd0, LOAD = 0x40b930, STRING = 0
 std::map<u32, std::vector<u32>> frames_of;              // by panel. The game does not know that they are ours to delete: done when another panel comes to the same place
 }
 
+std::vector<u32> menus_frames(u32 panel) { const auto i = frames_of.find(panel); return i == frames_of.end() ? std::vector<u32>() : i->second; }
 std::string menus_folder() {
     if (!menus_on()) return "";
     static const std::string made = [] {
@@ -433,6 +445,9 @@ void panel_place(Guest &g) {
 void panel_draw(Guest &g) {
     const u32 p = g.ecx, how = at<u32>(g.esp)[1];
     if (*at<u32>(p) == MAIN_MENU) title_frame();
+    const bool talk = menus_on() && is_talk(p);
+    u32 talk_frame = 0;
+    if (talk && !talk_draw(p, talk_frame)) { go_back(g, 1); return; }
     const Extent &e = *at<Extent>(p + 4);
     const u32 screen = *at<u32>(p + 0x18);
     if (*at<u32>(p + 0x44) & 0x80 && e.left >= 0 && e.top >= 0 && e.height > 0 && e.width > 0 && e.left + e.width <= *at<short>(screen + 0x6c) && e.top + e.height <= *at<short>(screen + 0x6e)) {
@@ -448,7 +463,8 @@ void panel_draw(Guest &g) {
             call_method(at<u32>(*at<u32>(back))[0xc / 4], back, how);
             const u32 scene = *at<u32>(p) == MAIN_MENU ? p + 0x360 : 0;         // behind our frames
             if (scene) draw(scene);
-            if (const auto f = frames_of.find(p); f != frames_of.end()) for (u32 c : f->second) draw(c);
+            if (talk_frame) draw(talk_frame);
+            else if (const auto f = frames_of.find(p); !talk && f != frames_of.end()) for (u32 c : f->second) draw(c);
             for (i32 i = 0; i < i32(count); i++) { const u32 c = at<u32>(*at<u32>(p + 0x20))[i]; if (c && c != scene && *at<u32>(c + 0x44) & 2) draw(c); }
             call(guest_function(0x459580));
         }
