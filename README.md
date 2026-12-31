@@ -16,7 +16,7 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 `kotor-reforged` opens on a launcher, in English and Italian, for mouse, keyboard or controller:
 
 - **Game**: finds the folder of the game (GOG or Steam) or asks for it, and chooses the language of the launcher.
-- **Video**: aspect ratio (the one of the screen, 16:9, 16:10 or 21:9) and its resolutions, full screen, size of text and icons, ray tracing, antialiasing, anisotropic filtering, V-Sync, effects, shadows, grass, textures, brightness.
+- **Video**: aspect ratio (the one of the screen, 16:9, 16:10 or 21:9) and its resolutions, full screen, size of text and icons, shadows, ambient occlusion, ray tracing, antialiasing, anisotropic filtering, V-Sync, effects, shadows, grass, textures, brightness.
 - **Sound**: the echo of rooms.
 - **Controller**: PlayStation, Xbox or Steam button names, sticks, camera, and a command for every button.
 - **Mods**: installs, turns off and deletes [mods](#mods).
@@ -28,6 +28,7 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 - Full screen at the resolution of the monitor, wide screens included (16:9, 16:10 and wider), with the scene wider instead of stretched. The aspect ratio and the resolution can be chosen in the launcher and in the game options.
 - A Vulkan renderer written for this project, in place of the old OpenGL drivers.
 - The advanced graphics options of the game: antialiasing 2x and 4x, frame buffer effects, soft shadows.
+- [Soft shadows and ambient occlusion](#shadows-and-ambient-occlusion), on every graphics card.
 - [Ray tracing](#ray-tracing), on graphics cards that have it: shadows, reflections and indirect light.
 - A smaller interface during play, with a size of your choice, and sharp text at high resolutions.
 - A new logo in the main menu and, if you add one, a sharp wide picture at the start.
@@ -50,6 +51,7 @@ The game is playable. Tested with the GOG 1.03 executable:
 - **RecompLauncher**: `recomplauncher.json` follows its schema, and its commands were run by hand; not yet from RecompLauncher itself.
 - **Steam and GOG**: the program plays with the files of either. It never reads the original `swkotor.exe`, so the encrypted one of Steam is no obstacle and is left as it is. Only *making* `kotor.img` needs the GOG 1.03 executable, because the encrypted one cannot be converted.
 - **Ray tracing**: on a real graphics card (a laptop with Linux) it runs at 50 to 60 frames a second at 1920x1080. Tested in about ten areas with software Vulkan, at all its levels and with antialiasing.
+- **Shadows and ambient occlusion**: tested with software Vulkan only, on the Endar Spire, Taris, Dantooine and Manaan, at all their levels, with antialiasing and next to ray tracing. How fast they are on a real graphics card is not known yet.
 - **Antialiasing**: seen at 4x. 2x follows the same path, but the software Vulkan used for the tests does not have it.
 
 ## Running
@@ -100,6 +102,15 @@ Under RecompLauncher, which updates by itself, this is off. A program compiled b
 | `--prepare` | with `--game`, makes `kotor.img` without a window and ends. It writes lines such as `progress 0.45 Converting swkotor.exe`. Codes: 0 done, 13 encrypted `swkotor.exe` of Steam, 14 not the one of GOG 1.03, 15 no game in the folder, 1 other errors |
 | `--program FILE` | with `--prepare`, a `swkotor.exe` that is not in the folder of the game |
 
+### Shadows and ambient occlusion
+
+They work on every graphics card, and are on at first, at the medium level. Each has its level (off, low, medium, high) in the launcher and in the game, in Options, Graphics, Advanced options, where the picture changes at once:
+
+- **Better shadows**: characters and things cast a soft shadow, softer far from what casts it. They take the place of the hard ones of the game.
+- **Ambient occlusion**: corners, gaps and places where things touch are darker.
+
+With ray tracing, its shadows and its indirect light are used in their place, if they are on. If the game is slow, choose the low level: both are then made at half the resolution.
+
 ### Ray tracing
 
 It is off at first. The level (low, medium, high) and each of its three parts can be changed in the launcher, or while playing in Options, Graphics, Advanced options, where the picture changes at once:
@@ -122,6 +133,7 @@ The launcher has them all. It writes those of the original game in `swkotor.ini`
 | `Interface=75` | Size of text and icons during play, from 25 to 100. 100 is as large as in the original game at 800x600 |
 | `Hud=1` | The interface during play: 1 for the one of KOTOR Reforged, 0 for the original one |
 | `Menus=1` | The menus: 1 for the ones of KOTOR Reforged, 0 for the original ones |
+| `SceneShadows=2`, `AmbientOcclusion=2` | [Shadows and ambient occlusion](#shadows-and-ambient-occlusion): 0 off, 1 low, 2 medium, 3 high |
 | `RayTracing=0` | [Ray tracing](#ray-tracing): 0 off, 1 low, 2 medium, 3 high |
 | `RayShadows`, `RayReflections`, `RayLight` | Its parts, 1 or 0 |
 
@@ -229,6 +241,7 @@ cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
 - `runtime` loads the image and stands in for Windows: files, memory, threads, window, input, exceptions, sound, movies and graphics, with SDL 2. The converted code still sees 32-bit addresses.
 - `runtime/gl_vulkan.cpp` keeps the OpenGL state that the game asks for, `runtime/shaders.cpp` makes shaders from it, and `runtime/vulkan.cpp` talks to the graphics card.
 - `runtime/rays.cpp` is the ray tracing. The solid part of the scene is drawn as always, while each piece is also kept with its place in the world, skinned as the vertex program of the game would. Then compute shaders (`runtime/rays_shaders.hpp`) send rays from every pixel, average the result over time and nearby pixels, and correct the picture before the game draws glass, smoke and interface.
+- `runtime/shade.cpp` makes shadows and ambient occlusion without rays. It draws the same pieces again from the camera, for how far they are and where they face, and each character from the side of its light; then the picture is multiplied by what is left of the light. A second map from the light, with the first wall or floor behind the character, keeps the shadow from going through them.
 - `runtime/menu.cpp` adds our rows to the advanced graphics options of the game.
 - `runtime/launcher.cpp` is the launcher, `runtime/pad.cpp` the controllers, `runtime/reverb.hpp` the echo of rooms.
 - `runtime/display.cpp` holds the changes for modern screens, `runtime/fixes.cpp` the fixes for bugs of the original game.

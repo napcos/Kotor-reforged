@@ -645,7 +645,7 @@ static bool soft_shadows_now;
 static void scene_done(Context &x) {
     if (soft_shadows_now) return;
     if (!rays_waiting() || !x.window || x.pbuffer) return;
-    rays_draw(*target_of(x.window), scene_view);
+    scene_draw(*target_of(x.window), scene_view);
     rays_begun = true;
     bound.frame = ~0u;                      // the command buffer has other things now
 }
@@ -697,6 +697,7 @@ static bool scene_piece(Context &x, const Shaders &h, const Target &t, RayPiece 
     if (s.on.fog && s.fog.mode == 0x2601 && !scene_view.fog[1]) { scene_view.fog[0] = s.fog.start; scene_view.fog[1] = s.fog.end; std::memcpy(scene_view.fog_colour, s.fog.color, 12); }
     const float *turn = scene_view.place, *own = x.modelview.back().m;
     for (int j = 0; j < 4; j++) { float to[3]; camera_to_world(turn, own + j * 4, j == 3, to); for (int i = 0; i < 3; i++) p.place[i * 4 + j] = to[i]; }
+    camera_to_world(turn, x.modelview[std::min<size_t>(2, x.modelview.size() - 1)].m + 12, 1, p.root);
     const LightState &l = s.light;
     p.lit = false; p.two_sided = !s.on.cull;
     for (int i = 0; i < 3; i++) { p.ambient[i] = s.on.lighting ? l.model[i] * l.ambient[i] : 0; p.emission[i] = s.on.lighting ? l.emission[i] : 1; }
@@ -761,7 +762,7 @@ static void scene_arrays(Context &x, const Shaders &h, const Target &t, u32 mode
     RayPiece p;
     if (!scene_piece(x, h, t, p)) return;
     if (program && !bones && !p.light.image) { p.lit = true; for (int i = 0; i < 3; i++) { p.ambient[i] = std::max(p.ambient[i], 0.25f); p.emission[i] = 0; } }
-    p.from = array_address(x.array[POSITION]);
+    p.from = array_address(x.array[POSITION]); p.bones = bones;
     static const int slots[] = {POSITION, NORMAL, TEXCOORD, TEXCOORD + 1, WEIGHT, SECONDARY};
     u32 from[6] = {}, stride[6] = {};
     u64 name = mode * 31 + count;
@@ -851,7 +852,7 @@ static bool glow_of_thing(Context &x) {
 static bool scene_before(Context &x) {
     if (!rays_waiting()) return true;
     const Part p = part_of(x, *target_now(x));
-    if (p == STENCIL_SHADOW && ray_settings().shadows) return false;
+    if (p == STENCIL_SHADOW && scene_shadows()) return false;
     if (p == OTHER && !glow_of_thing(x)) {
         const State &s = x.s;
         if (!soft_shadows_now) rays_started = {"draw", s.on.blend, s.on.depth, s.depth.write, s.on.stencil, s.on.lighting, s.color.mask[0], main_view(x, *target_now(x))};
@@ -865,7 +866,7 @@ static void draw_arrays(Context &x, u32 mode, u32 low_index, u32 high_index, con
     if (!scene_before(x)) return;
     if (!ready(x, h)) return;
     if (rays_begun && part_of(x, *target_now(x)) == SOLID) late_pieces++;
-    if (ray_settings().quality && rays_possible() && part_of(x, *target_now(x)) == SOLID) scene_arrays(x, h, *target_now(x), mode, low_index, high_index, index, count);
+    if (scene_wanted() && part_of(x, *target_now(x)) == SOLID) scene_arrays(x, h, *target_now(x), mode, low_index, high_index, index, count);
     Input in[SLOTS];
     struct Group { u32 from, end, stride; } groups[SLOTS];
     int group_of[SLOTS], n = 0;

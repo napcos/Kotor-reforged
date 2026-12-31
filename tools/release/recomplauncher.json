@@ -226,6 +226,58 @@
       "defaults": { "KOTOR Reforged/Menus": "1" }
     },
     {
+      "id": "scene_shadows",
+      "label": "Better Shadows",
+      "group": "Video",
+      "in": "reforged",
+      "help": "Soft shadows of characters and things, on every graphics card.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "KOTOR Reforged/SceneShadows": "0" }
+        },
+        {
+          "label": "Low",
+          "set": { "KOTOR Reforged/SceneShadows": "1" }
+        },
+        {
+          "label": "Medium",
+          "set": { "KOTOR Reforged/SceneShadows": "2" }
+        },
+        {
+          "label": "High",
+          "set": { "KOTOR Reforged/SceneShadows": "3" }
+        }
+      ],
+      "defaults": { "KOTOR Reforged/SceneShadows": "2" }
+    },
+    {
+      "id": "ambient_occlusion",
+      "label": "Ambient Occlusion",
+      "group": "Video",
+      "in": "reforged",
+      "help": "Darker corners and contacts, on every graphics card.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": { "KOTOR Reforged/AmbientOcclusion": "0" }
+        },
+        {
+          "label": "Low",
+          "set": { "KOTOR Reforged/AmbientOcclusion": "1" }
+        },
+        {
+          "label": "Medium",
+          "set": { "KOTOR Reforged/AmbientOcclusion": "2" }
+        },
+        {
+          "label": "High",
+          "set": { "KOTOR Reforged/AmbientOcclusion": "3" }
+        }
+      ],
+      "defaults": { "KOTOR Reforged/AmbientOcclusion": "2" }
+    },
+    {
       "id": "ray_tracing",
       "label": "Ray Tracing",
       "group": "Video",

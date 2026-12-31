@@ -1,5 +1,5 @@
 #ifndef KOTOR_NO_VULKAN
-#include "rays.hpp"
+#include "scene.hpp"
 #include "rays_shaders.hpp"
 #include "settings.hpp"
 #include "shaders.hpp"
@@ -11,7 +11,7 @@
 
 #define RAY_FUNCTIONS(X) \
     X(GetBufferDeviceAddressKHR) X(CreateAccelerationStructureKHR) X(DestroyAccelerationStructureKHR) X(GetAccelerationStructureBuildSizesKHR) X(CmdBuildAccelerationStructuresKHR) \
-    X(GetAccelerationStructureDeviceAddressKHR) X(CreateComputePipelines) X(CmdDispatch) X(CmdPushConstants) X(CmdCopyBuffer) X(FreeDescriptorSets)
+    X(GetAccelerationStructureDeviceAddressKHR) X(CreateComputePipelines) X(CmdDispatch) X(FreeDescriptorSets)
 #define X(n) static PFN_vk##n vk##n;
 RAY_FUNCTIONS(X)
 #undef X
@@ -87,8 +87,23 @@ void ray_settings_change(const RaySettings &s) {
     note("ray tracing %d, shadows %d, reflections %d, light %d", s.quality, s.shadows, s.mirrors, s.around);
 }
 
+static ShadeSettings shade;
+static bool shade_known;
+const ShadeSettings &shade_settings() {
+    if (!shade_known) {
+        shade_known = true;
+        auto n = [](const char *name) { return std::clamp(setting(OUR_SETTINGS, "KOTOR Reforged", name, SHADE_FIRST), 0, 3); };
+        shade = {n("SceneShadows"), n("AmbientOcclusion")};
+    }
+    return shade;
+}
+void shade_settings_change(const ShadeSettings &s) {
+    shade = s; shade_known = true;
+    settings_change(OUR_SETTINGS, "KOTOR Reforged", {{"SceneShadows", std::to_string(s.shadows)}, {"AmbientOcclusion", std::to_string(s.corners)}});
+    note("shadows %d, ambient occlusion %d", s.shadows, s.corners);
+}
+
 // ---- Memory of the card: large blocks, cut in parts
-struct RayPart { int block = -1; VkBuffer buffer = nullptr; VkDeviceSize offset = 0, size = 0; VkDeviceAddress address = 0; };
 struct RayBlock { VkBuffer buffer; VkDeviceMemory memory; VkDeviceAddress address; VkDeviceSize size; std::map<VkDeviceSize, VkDeviceSize> free; };
 static std::vector<RayBlock> blocks;
 static RayPart take(VkDeviceSize size) {
@@ -101,9 +116,11 @@ static RayPart take(VkDeviceSize size) {
     }
     RayBlock n{};
     n.size = std::max<VkDeviceSize>(size, 32 << 20);
-    VkBufferCreateInfo c{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, n.size, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
-        | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr};
-    check(vkCreateBuffer(gpu.device, &c, nullptr, &n.buffer), "vkCreateBuffer for ray tracing");
+    const VkBufferUsageFlags for_rays = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+        | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    VkBufferCreateInfo c{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, n.size, (possible ? for_rays : 0) | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        VK_SHARING_MODE_EXCLUSIVE, 0, nullptr};
+    check(vkCreateBuffer(gpu.device, &c, nullptr, &n.buffer), "vkCreateBuffer for the scene");
     VkMemoryRequirements r;
     vkGetBufferMemoryRequirements(gpu.device, n.buffer, &r);
     VkPhysicalDeviceMemoryProperties m;
@@ -112,11 +129,11 @@ static RayPart take(VkDeviceSize size) {
     for (u32 i = 0; i < m.memoryTypeCount && type == ~0u; i++) if (r.memoryTypeBits >> i & 1 && m.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) type = i;
     for (u32 i = 0; i < m.memoryTypeCount && type == ~0u; i++) if (r.memoryTypeBits >> i & 1) type = i;
     VkMemoryAllocateFlagsInfo flags{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, nullptr, VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT, 0};
-    VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &flags, r.size, type};
-    check(vkAllocateMemory(gpu.device, &a, nullptr, &n.memory), "memory for ray tracing");
+    VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, possible ? &flags : nullptr, r.size, type};
+    check(vkAllocateMemory(gpu.device, &a, nullptr, &n.memory), "memory for the scene");
     check(vkBindBufferMemory(gpu.device, n.buffer, n.memory, 0), "vkBindBufferMemory");
     VkBufferDeviceAddressInfo d{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, n.buffer};
-    n.address = vkGetBufferDeviceAddressKHR(gpu.device, &d);
+    n.address = possible ? vkGetBufferDeviceAddressKHR(gpu.device, &d) : 0;
     n.free[0] = n.size;
     blocks.push_back(n);
     return take(size);
@@ -146,20 +163,12 @@ static void wait(VkCommandBuffer c, VkPipelineStageFlags from = VK_PIPELINE_STAG
     vkCmdPipelineBarrier(c, from, to, 0, 1, &b, 0, nullptr, 0, nullptr);
 }
 
-// ---- Shapes: vertices, and what the card makes of them to find them with a ray
-struct RayShape {
-    std::vector<RayVertex> vertices; std::vector<u32> indices;      // until they are on the card
-    bool holes = false, lasting = false, made = false;
-    u32 vertex_count = 0, triangles = 0, used = 0;
-    float middle[3] = {}, radius = 0;
-    RayPart data, tree; VkDeviceSize index_offset = 0;
-    VkAccelerationStructureKHR handle = nullptr; VkDeviceAddress address = 0;
-};
+// ---- Shapes: vertices, and with ray tracing what the card makes of them to find them with a ray
 static std::unordered_map<u64, RayShape> shapes;
 static u32 picture_number = 1;          // of the scenes drawn with rays
 static void drop(RayShape &s) {
     if (!s.made) return;
-    later([data = s.data, tree = s.tree, handle = s.handle] { vkDestroyAccelerationStructureKHR(gpu.device, handle, nullptr); give_back(data); give_back(tree); });
+    later([data = s.data, tree = s.tree, handle = s.handle] { if (handle) vkDestroyAccelerationStructureKHR(gpu.device, handle, nullptr); give_back(data); give_back(tree); });
 }
 bool rays_know(u64 shape) {
     auto s = shapes.find(shape);
@@ -197,7 +206,7 @@ static VkDeviceAddress address_of(VkAccelerationStructureKHR a) {
     VkAccelerationStructureDeviceAddressInfoKHR i{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, nullptr, a};
     return vkGetAccelerationStructureDeviceAddressKHR(gpu.device, &i);
 }
-static void shapes_make(const std::vector<RayShape *> &fresh) {
+static void shapes_make(const std::vector<RayShape *> &fresh, bool trees) {
     if (fresh.empty()) return;
     std::vector<VkAccelerationStructureGeometryKHR> geometries(fresh.size());
     std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos(fresh.size());
@@ -213,6 +222,8 @@ static void shapes_make(const std::vector<RayShape *> &fresh) {
         copy(c, s.data, 0, s.vertices.data(), s.index_offset);
         copy(c, s.data, s.index_offset, s.indices.data(), s.indices.size() * 4);
         s.vertices = {}; s.indices = {};
+        s.made = true;
+        if (!trees) continue;
         geometries[i] = geometry_of(s);
         VkAccelerationStructureBuildGeometryInfoKHR &b = infos[i];
         b = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
@@ -224,12 +235,13 @@ static void shapes_make(const std::vector<RayShape *> &fresh) {
         s.tree = take(z.accelerationStructureSize);
         s.handle = tree_make(s.tree, z.accelerationStructureSize, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR);
         s.address = address_of(s.handle);
-        s.made = true;
         b.dstAccelerationStructure = s.handle;
         scratch[i] = work;
         work += (z.buildScratchSize + scratch_align - 1) / scratch_align * scratch_align;
         ranges[i] = {s.triangles, 0, 0, 0}; range[i] = &ranges[i];
     }
+    wait(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT);
+    if (!trees) return;
     const RayPart room = take_once(work + scratch_align);
     const VkDeviceAddress base = (room.address + scratch_align - 1) / scratch_align * scratch_align;
     for (size_t i = 0; i < fresh.size(); i++) infos[i].scratchData.deviceAddress = base + scratch[i];
@@ -262,7 +274,16 @@ void rays_light(const RayLight &l, const float a[3]) {
     lights.push_back(l);
 }
 bool rays_waiting() { return !used && !pieces.empty(); }
+static bool rays_on() { return possible && settings.quality; }
+bool scene_wanted() { return (ray_settings().quality && possible) || shade_settings().shadows || shade_settings().corners; }
+bool scene_shadows() { return (ray_settings().quality && possible && settings.shadows) || shade_settings().shadows; }
 void rays_end() {
+    static bool with_trees;
+    if (with_trees != rays_on()) {      // the shapes on the card are not enough for the rays, or have too much
+        with_trees = !with_trees;
+        for (auto &s : shapes) drop(s.second);
+        shapes.clear(); kept.clear(); before.clear();
+    }
     pieces.clear(); lights.clear(); std::fill(ambient, ambient + 4, 0.0f); used = false;
 }
 
@@ -378,20 +399,21 @@ static void work_make(int width, int height, int divide) {
     }
     note("ray tracing at %dx%d, light at %ux%u", width, height, lw, lh);
 }
-static void inverse(const float *a, float *o) {     // of a turn and a move
+void inverse(const float *a, float *o) {     // of a turn and a move
     for (int i = 0; i < 3; i++) { for (int j = 0; j < 3; j++) o[i * 4 + j] = a[j * 4 + i]; o[i * 4 + 3] = -(a[i] * a[3] + a[4 + i] * a[7] + a[8 + i] * a[11]); }
 }
-static void middle_of(const RayPiece &p, const RayShape &s, float *at, float &radius) {
+void middle_of(const RayPiece &p, const RayShape &s, float *at, float &radius) {
     for (int i = 0; i < 3; i++) at[i] = p.place[i * 4] * s.middle[0] + p.place[i * 4 + 1] * s.middle[1] + p.place[i * 4 + 2] * s.middle[2] + p.place[i * 4 + 3];
     radius = s.radius * std::sqrt(p.place[0] * p.place[0] + p.place[4] * p.place[4] + p.place[8] * p.place[8]);
 }
 
-void rays_draw(Target &t, const RayView &v) {
+int kind_of(const RayPiece &p) { return p.emission[0] + p.emission[1] + p.emission[2] > 1.2f && !p.light.image ? KIND_SHINING : p.lit ? KIND_LIT : p.light.image ? KIND_FIXED : KIND_SHINING; }      // lamps and screens shine by themselves
+
+static void rays_go(Target &t, const RayView &v, const Scene &scene);
+void scene_draw(Target &t, const RayView &v) {
     used = true;
     if (pieces.empty() || v.width < 16 || v.height < 16) return;
-    start();
-    const RaySettings &set = ray_settings();
-    if (last_picture + 1 != picture_number) fresh = true;       // it was off for some time
+    const bool rays = rays_on();
     float to_camera[12];
     inverse(v.place, to_camera);
 
@@ -405,7 +427,8 @@ void rays_draw(Target &t, const RayView &v) {
     }
     const bool other_area = still && !again;
     if (other_area) { for (auto k = kept.begin(); k != kept.end();) k = k->second.seen != picture_number ? kept.erase(k) : std::next(k); before.clear(); fresh = true; }
-    std::vector<RayPiece> all = pieces;
+    Scene scene{pieces, pieces, {}, {}, &shapes, other_area};
+    std::vector<RayPiece> &all = scene.all;
     for (auto k = kept.begin(); k != kept.end();) {
         auto s = shapes.find(k->second.piece.shape);
         if (k->second.seen == picture_number) { ++k; continue; }
@@ -425,8 +448,32 @@ void rays_draw(Target &t, const RayView &v) {
     // Shapes
     std::vector<RayShape *> to_make;
     for (const RayPiece &p : all) { RayShape &s = shapes[p.shape]; if (!s.made && s.vertex_count && !s.vertices.empty() && std::find(to_make.begin(), to_make.end(), &s) == to_make.end()) to_make.push_back(&s); }
+    shapes_make(to_make, rays);
+
+    // The lights nearest to the camera first
+    const float eye[3] = {v.place[3], v.place[7], v.place[11]};
+    auto weight = [&](const RayLight &l) { float d = 0; for (int i = 0; i < 3; i++) d += (l.at[i] - eye[i]) * (l.at[i] - eye[i]); d = std::sqrt(d); return std::max({l.colour[0], l.colour[1], l.colour[2]}) / std::max(l.attenuation[0] + l.attenuation[1] * d + l.attenuation[2] * d * d, 0.01f); };
+    std::sort(lights.begin(), lights.end(), [&](const RayLight &a, const RayLight &o) { return weight(a) > weight(o); });
+    scene.lights = lights;
+    for (int i = 0; i < 3; i++) scene.ambient[i] = ambient[3] > 0 ? ambient[i] / ambient[3] : 0.3f;
+
+    // What the rays do not do is done without them
+    if (rays) rays_go(t, v, scene);
+    const ShadeSettings &shade = shade_settings();
+    const bool shadows = shade.shadows && !(rays && settings.shadows), corners = shade.corners && !(rays && settings.around);
+    if (shadows || corners) shade_draw(t, v, scene, shadows, corners);
+
+    // What was not used for some time goes away
+    for (auto i = shapes.begin(); i != shapes.end();) if (picture_number - i->second.used > (i->second.lasting ? 300u : 0u)) { drop(i->second); i = shapes.erase(i); } else ++i;
+    if (getenv("KOTOR_LOG") && picture_number % 200 == 1) note("the scene: %zu things, %zu drawn now, %zu shapes, %zu lights, %zu MB", all.size(), pieces.size(), shapes.size(), lights.size(), blocks.size() * 32);
+    picture_number++;
+}
+static void rays_go(Target &t, const RayView &v, const Scene &scene) {
+    const std::vector<RayPiece> &all = scene.all;
+    start();
+    const RaySettings &set = ray_settings();
+    if (last_picture + 1 != picture_number) fresh = true;       // it was off for some time
     VkCommandBuffer c = commands();
-    shapes_make(to_make);
 
     // Pictures and things
     std::vector<VkDescriptorImageInfo> pictures, cubes; std::unordered_map<const void *, i32> number;
@@ -440,12 +487,12 @@ void rays_draw(Target &t, const RayView &v) {
     std::unordered_map<u64, RayPiece> now; std::unordered_map<u64, int> times;
     for (const RayPiece &p : all) {
         const RayShape &s = shapes[p.shape];
-        if (!s.made) continue;
+        if (!s.handle) continue;
         RayThing n{};
         n.vertices = s.data.address; n.indices = s.data.address + s.index_offset;
         std::memcpy(n.before, p.place, sizeof n.before); std::memcpy(n.ambient, p.ambient, 12); std::memcpy(n.emission, p.emission, 12);
         n.picture = picture(p.picture, pictures, picture_count); n.light = picture(p.light, pictures, picture_count); n.mirror = picture(p.mirror, cubes, CUBES);
-        n.kind = p.emission[0] + p.emission[1] + p.emission[2] > 1.2f && n.light < 0 ? 3 : p.lit ? 2 : n.light >= 0 ? 1 : 3;      // lamps and screens shine by themselves
+        n.kind = kind_of(p);
         if (p.lit) {        // where it was: things that are the same are counted in the order they are drawn
             const u64 name = mix(p.thing, u64(times[p.thing]++));
             if (auto b = before.find(name); b != before.end()) std::memcpy(n.before, b->second.place, sizeof n.before);
@@ -488,12 +535,8 @@ void rays_draw(Target &t, const RayView &v) {
     std::memcpy(f.camera, v.place, 48); std::memcpy(f.lens, v.lens, 8);
     inverse(fresh ? v.place : view_before.place, f.before); std::memcpy(f.lens_before, fresh ? v.lens : view_before.lens, 8);
     std::memcpy(f.fog_colour, v.fog_colour, 12); f.fog_begin = v.fog[0]; f.fog_end = v.fog[1];
-    for (int i = 0; i < 3; i++) f.ambient[i] = ambient[3] > 0 ? ambient[i] / ambient[3] : 0.3f;
+    std::copy(scene.ambient, scene.ambient + 3, f.ambient);
     f.size[0] = v.width; f.size[1] = v.height; f.light_size[0] = i32(work[AROUND].width); f.light_size[1] = i32(work[AROUND].height); f.corner[0] = v.x; f.corner[1] = v.y; f.divide = divide;
-    // The lights nearest to the camera, when there are too many
-    const float eye[3] = {v.place[3], v.place[7], v.place[11]};
-    auto weight = [&](const RayLight &l) { float d = 0; for (int i = 0; i < 3; i++) d += (l.at[i] - eye[i]) * (l.at[i] - eye[i]); d = std::sqrt(d); return std::max({l.colour[0], l.colour[1], l.colour[2]}) / std::max(l.attenuation[0] + l.attenuation[1] * d + l.attenuation[2] * d * d, 0.01f); };
-    std::sort(lights.begin(), lights.end(), [&](const RayLight &a, const RayLight &o) { return weight(a) > weight(o); });
     f.lights = i32(std::min<size_t>(lights.size(), MOST_LIGHTS));
     std::copy(lights.begin(), lights.begin() + f.lights, f.light);
     f.shadows = set.shadows; f.mirrors = set.mirrors; f.around = set.around; f.rays = set.quality == 3 ? 3 : 1; f.shadow_rays = set.quality == 3 ? 2 : 1;
@@ -552,9 +595,6 @@ void rays_draw(Target &t, const RayView &v) {
     vkCmdSetViewport(c, 0, 1, &full); vkCmdSetScissor(c, 0, 1, &part);
     vkCmdDraw(c, 3, 1, 0, 0);
 
-    // What was not used for some time goes away
-    for (auto i = shapes.begin(); i != shapes.end();) if (picture_number - i->second.used > (i->second.lasting ? 300u : 0u)) { drop(i->second); i = shapes.erase(i); } else ++i;
-    if (getenv("KOTOR_LOG") && picture_number % 200 == 1) note("ray tracing: %zu things, %zu drawn now, %zu shapes, %zu lights, %zu pictures, %zu MB", things.size(), pieces.size(), shapes.size(), lights.size(), pictures.size(), blocks.size() * 32);
-    view_before = v; fresh = false; last_picture = picture_number++;
+    view_before = v; fresh = false; last_picture = picture_number;
 }
 #endif

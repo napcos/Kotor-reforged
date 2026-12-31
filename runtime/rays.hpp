@@ -13,6 +13,12 @@ const RaySettings &ray_settings();
 void ray_settings_change(const RaySettings &s);     // and writes them
 bool rays_possible();                               // on this card. Only after gpu_start
 
+// Without rays, on every card (shade.cpp). Where the same part of ray tracing is on, that one is used
+constexpr int SHADE_FIRST = 2;                      // before anything is chosen
+struct ShadeSettings { int shadows = SHADE_FIRST, corners = SHADE_FIRST; };     // 0 off, 1 low, 2 medium, 3 high. Corners: ambient occlusion
+const ShadeSettings &shade_settings();
+void shade_settings_change(const ShadeSettings &s);
+
 // What gpu_start needs
 struct RayFeatures {
     VkPhysicalDeviceBufferDeviceAddressFeaturesKHR address{}; VkPhysicalDeviceDescriptorIndexingFeaturesEXT indexing{};
@@ -26,9 +32,10 @@ struct RayPicture { std::shared_ptr<void> keeps; const Image *image = nullptr; V
 struct RayPiece {               // something that the game draws
     u64 shape = 0, thing = 0;   // the same number: the same vertices; the same thing, though it may have moved its limbs
     float place[12];            // rows: from its own space to the world
+    float root[3];              // where the whole thing is that it is a part of
     bool holes = false;         // where its texture has no alpha it is not there
     bool lit = false;           // by the lights: it can move. If not, its light is in a texture, or it shines
-    bool two_sided = false;
+    bool two_sided = false, bones = false;     // bones: the skin of something alive
     float ambient[3], emission[3];
     RayPicture picture, light, mirror;
     u32 from = 0;               // where its vertices are in the program
@@ -46,5 +53,7 @@ void rays_add(RayPiece piece);
 void rays_mirror(u32 from, RayPicture around);     // the last piece with these vertices mirrors this
 void rays_light(const RayLight &l, const float ambient[3]);
 bool rays_waiting();            // there are pieces and they have not been used
-void rays_draw(Target &t, const RayView &v);
+void scene_draw(Target &t, const RayView &v);      // the rays, and what is done without them
+bool scene_wanted();            // whether anything needs the pieces
+bool scene_shadows();           // whether there are shadows that take the place of those of the game
 void rays_end();                // of the picture
