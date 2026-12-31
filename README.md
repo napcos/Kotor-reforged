@@ -77,7 +77,9 @@ The packages hold a [`recomplauncher.json`](tools/release/recomplauncher.json) f
 
 The page Mods has a list of chosen mods, and *Add a mod* for any other in a zip, 7z or rar file. Their files go to the `override` folder of the game: the content of the `override` folder of the archive if it has one, or else all the files that the game can read there. If an archive has more versions of the same files in different folders, the launcher asks which one.
 
-- **Download** opens the page of the mod in your browser, where you download it as always. The launcher waits for the file in your folder of downloads, installs it, and deletes the archive. If it is saved elsewhere, use *Choose file*. An archive that you choose yourself is not deleted.
+- **Download** opens the page of the mirrors inside the launcher. Press one: the launcher shows how much was downloaded, the speed and the time left, with *Cancel* and *Change mirror*, then installs the mod and deletes the archive. The launcher never chooses a mirror by itself.
+- The page is shown by a part of the system: WebKitGTK on Linux (package `webkit2gtk-4.1`, on Ubuntu `libwebkit2gtk-4.1-0`), Microsoft Edge WebView2 on Windows, which Windows 11 always has. Without it, as in Wine, or with *Use the browser*, the page opens in your browser: the launcher waits for the file in your folder of downloads, and the rest is the same. If it is saved elsewhere, use *Choose file*.
+- An archive that you choose yourself is not deleted.
 - **Turn off** takes the files of the mod out of `override`, and **Turn on** puts them back. **Delete** removes them.
 - Your own files in `override` are never lost: if a mod has a file of the same name, yours is put aside and comes back when the mod is turned off or deleted. When two mods have the same file, the last one installed wins.
 
@@ -187,6 +189,7 @@ python tools/convert.py /c/path/to/swkotor.exe build/kotor
 tools/ffmpeg.sh windows
 tools/glslang.sh windows
 tools/libarchive.sh windows
+tools/webview2.sh
 cmake -B build/windows -G Ninja
 cmake --build build/windows
 cp build/kotor/kotor.img /mingw64/bin/SDL2.dll build/windows/
@@ -208,6 +211,7 @@ python3 tools/convert.py /path/to/swkotor.exe build/kotor      # not needed if a
 tools/ffmpeg.sh windows
 tools/glslang.sh windows
 tools/libarchive.sh windows
+tools/webview2.sh
 cmake -B build/windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw.cmake -DSDL2_DIR=$SDL/lib/cmake/SDL2
 cmake --build build/windows -j
 cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/

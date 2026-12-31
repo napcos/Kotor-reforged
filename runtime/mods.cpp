@@ -15,6 +15,7 @@ namespace fs = std::filesystem;
 const std::vector<KnownMod> known_mods = {
     {"hires-textures-4x", "HiRes Textures 4x", "Texture con quattro volte la risoluzione. Da ModDB", "Textures at four times the resolution. From ModDB",
      "https://www.moddb.com/mods/hires-texture-pack/addons/swkotor-hires-textures-4x",
+     "https://www.moddb.com/downloads/start/320516/all?referer=https%3A%2F%2Fwww.moddb.com%2Fmods%2Fhires-texture-pack",
      [](const std::string &n) { auto has = [&](const char *w) { return n.find(w) != std::string::npos; }; return (has("4x") || has("x4")) && (has("hires") || has("highres") || has("texture") || has("kotor")); }},
 };
 

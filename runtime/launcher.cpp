@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <deque>
 #include <mutex>
 #include <thread>
 #pragma GCC diagnostic push
@@ -273,7 +274,7 @@ constexpr float SIDE = 300, TOP = 96, FOOT = 74;
 
 const KnownMod *asked_for;                      // the mod whose archive is being chosen; null for one that we do not know
 void install_begin(const std::string &archive, const KnownMod *known, bool erase);
-void install_looked(); void install_done(); void mods_read();
+void install_looked(); void install_unread(); void install_done(); void mods_read();
 void browse(const std::string &at, bool archives = false) {     // without a dialog of the desktop: folders in a list, with the archives too if wanted
     std::vector<std::string> names; std::error_code e;
     for (auto i = fs::directory_iterator(at, e); !e && i != fs::directory_iterator(); i.increment(e)) { std::error_code f; const std::string n = i->path().filename().string(); if (n[0] != '.' && (i->is_directory(f) || (archives && is_archive(n)))) names.push_back(n); }
@@ -332,6 +333,7 @@ void work_done() {
     else if (asked == ARCHIVE && !found.empty()) install_begin(std::exchange(found, ""), asked_for, false);
     else if (asked == LOOK || asked == MOD || asked == UPDATE) {
         if (asked == MOD) mods_read();
+        if (asked == LOOK && !wrong.empty()) install_unread();
         if (!wrong.empty()) { message = std::exchange(wrong, ""); return; }
         if (asked == LOOK) install_looked(); else if (asked == MOD) install_done(); else restarting = leaving = true;
     }
@@ -385,8 +387,9 @@ void install_done() {
     if (installing.content.left_out) message += say(" Non ho copiato ", " Not copied: ") + std::to_string(installing.content.left_out) + say(" file che vanno in altre cartelle del gioco.", " files for other folders of the game.");
     if (!installing.erase) return;
     std::error_code e;
-    if (fs::remove(installing.archive, e)) message += say(" Ho cancellato dai download ", " Deleted from your downloads: ") + name_of(installing.archive) + ".";
+    if (fs::remove(installing.archive, e)) message += say(" Ho cancellato ", " Deleted: ") + name_of(installing.archive) + ".";
     else message += say(" Non riesco a cancellare ", " Cannot delete ") + installing.archive + ".";
+    for (fs::path p = fs::path(installing.archive).parent_path(); p.string().find("kotor-reforged-mods") != std::string::npos && fs::remove(p, e);) p = p.parent_path();       // our folder of downloads, when it is empty
 }
 std::map<std::string, u64> downloads() {
     std::map<std::string, u64> all;
@@ -400,14 +403,109 @@ void browser_open(const KnownMod *k) {
     waiting = {};
     waiting.mod = k; waiting.before = waiting.now = downloads(); waiting.since = waiting.looked = SDL_GetTicks();
     message.clear();
-    open_page(k->page);
+    open_page(k->mirrors);
+}
+// The page of the mirrors, in this window; the player presses one, and here is how the download goes
+struct Site {
+    const KnownMod *mod = nullptr; Talk talk; bool loaded = false, inside = false; std::string problem, name; Box shown{};
+    bool downloading = false; u64 got = 0, size = 0; std::deque<std::pair<u32, u64>> past;      // of the last seconds, for the speed
+} site;
+fs::path download_place(const KnownMod *k) { return fs::path(folder) / "kotor-reforged-mods" / "download" / k->id; }
+void download_place_clean(const KnownMod *k, bool all = false) {       // without the files that are not complete, or any, and the folders if they are empty
+    std::error_code e;
+    std::vector<fs::path> parts;
+    for (auto i = fs::directory_iterator(download_place(k), e); !e && i != fs::directory_iterator(); i.increment(e)) if (all || name_of(i->path().string()).find(".part") != std::string::npos) parts.push_back(i->path());
+    for (const fs::path &p : parts) fs::remove(p, e);
+    fs::path p = download_place(k);
+    for (int i = 0; i < 3 && fs::remove(p, e); i++) p = p.parent_path();
+}
+Box site_box() { return {12, 74, float(width) - 24, float(height) - 74 - 52}; }
+std::string site_place() { const Box b = site.shown; auto n = [](float v) { return std::to_string(int(v * scale)); }; return n(b.x) + " " + n(b.y) + " " + n(b.w) + " " + n(b.h); }
+void site_close() {
+    const KnownMod *k = std::exchange(site.mod, nullptr);
+    if (site.downloading) site.talk.tell("cancel");
+    site.talk.end();
+    if (k) download_place_clean(k);
+}
+void site_open(const KnownMod *k) {
+    message.clear();
+    std::error_code e;
+    fs::create_directories(download_place(k), e);
+    if (!fs::is_directory(download_place(k), e)) { fail(say("Non riesco a scrivere nella cartella del gioco.", "The game folder cannot be written.")); return; }
+    download_place_clean(k, true); fs::create_directories(download_place(k), e);
+    waiting = {};
+    site.mod = k; site.loaded = site.downloading = false; site.problem.clear(); site.shown = site_box();
+    const std::string number = window_number(window), place = site_place();
+    site.inside = number != "0";
+    const char *test = getenv("KOTOR_MIRRORS");
+    std::vector<std::string> words = {own_program(), "--web", number, test ? test : k->mirrors, download_place(k).string(), std::to_string(scale)};
+    for (size_t i = 0; i < place.size();) { const size_t end = std::min(place.find(' ', i), place.size()); words.push_back(place.substr(i, end - i)); i = end + 1; }
+    if (!site.talk.start(words)) { site_close(); browser_open(k); }
+}
+void site_look() {
+    if (!site.mod) return;
+    const KnownMod *k = site.mod;
+    if (const Box b = site_box(); b.w != site.shown.w || b.h != site.shown.h) { site.shown = b; site.talk.tell("place " + site_place()); }
+    std::string l;
+    while (site.mod && site.talk.hear(l)) {
+        const size_t cut = std::min(l.find(' '), l.size());
+        const std::string word = l.substr(0, cut), rest = cut < l.size() ? l.substr(cut + 1) : "";
+        if (word == "none") {
+            site_close(); browser_open(k);
+#ifdef _WIN32
+            message = say("Qui manca WebView2 di Microsoft Edge, che mostra le pagine nel launcher: uso il tuo browser.", "Microsoft Edge WebView2, which shows pages in the launcher, is missing: using your browser.");
+#else
+            message = say("Per vedere la pagina qui dentro installa WebKitGTK (pacchetto webkit2gtk-4.1, su Ubuntu libwebkit2gtk-4.1-0). Intanto uso il tuo browser.", "To see the page in here install WebKitGTK (package webkit2gtk-4.1, on Ubuntu libwebkit2gtk-4.1-0). Using your browser for now.");
+#endif
+            bad = false;
+        } else if (word == "loaded") { site.loaded = true; site.problem.clear(); }
+        else if (word == "broken") { site.problem = rest; site.talk.tell("hide"); }
+        else if (word == "open" && (!rest.compare(0, 8, "https://") || !rest.compare(0, 7, "http://"))) open_page(rest.c_str());
+        else if (word == "start") {
+            const size_t name = std::min(rest.find(' '), rest.size());
+            site.size = std::strtoull(rest.c_str(), nullptr, 10); site.name = name < rest.size() ? rest.substr(name + 1) : "mod.zip";
+            site.got = 0; site.past.clear(); site.downloading = true; site.problem.clear();
+            site.talk.tell("hide");
+            std::error_code e;
+            if (const auto space = fs::space(download_place(k), e); !e && space.available < site.size) { site_close(); fail(say("Sul disco del gioco non c'è posto per il download: ", "The disk of the game has no room for the download: ") + megabytes(site.size)); }
+        } else if (word == "got") site.got = std::strtoull(rest.c_str(), nullptr, 10);
+        else if (word == "failed") { site.downloading = false; site.problem = rest; }
+        else if (word == "done") {
+            std::error_code e;
+            const fs::path file = download_place(k) / site.name;
+            if (const u64 there = fs::file_size(file.string() + ".part", e); e || there < site.size) {       // the server went away
+                fs::remove(file.string() + ".part", e);
+                site.downloading = false; site.problem = say("Il download si è interrotto prima della fine.", "The download stopped before the end.");
+                continue;
+            }
+            fs::rename(file.string() + ".part", file, e);
+            site.downloading = false;
+            site_close();
+            if (e) fail(say("Non riesco a scrivere nella cartella del gioco.", "The game folder cannot be written.")); else install_begin(file.string(), k, true);
+        }
+    }
+    if (site.mod && site.talk.over()) { site_close(); if (site.inside) { browser_open(k); message = say("La pagina nel launcher si è chiusa: uso il tuo browser.", "The page in the launcher closed: using your browser."); bad = false; } }
+    const u32 now = SDL_GetTicks();
+    if (site.downloading && (site.past.empty() || now - site.past.back().first >= 250)) { site.past.push_back({now, site.got}); while (site.past.size() > 2 && now - site.past.front().first > 4000) site.past.pop_front(); }
+}
+void install_unread() {         // what we downloaded is not a mod: it must not be offered again
+    if (installing.erase && installing.archive.find("kotor-reforged-mods") != std::string::npos) for (const KnownMod &k : known_mods) if (installing.id == k.id) download_place_clean(&k, true);
+}
+void site_mirror() {            // another one: back to the page
+    if (site.downloading) site.talk.tell("cancel");
+    site.downloading = false;
+    if (!site.problem.empty() && !site.loaded) { const KnownMod *k = site.mod; site_close(); site_open(k); return; }
+    site.problem.clear();
+    site.talk.tell("show");
 }
 void download_begin(const KnownMod *k) {
     std::string there;              // maybe the player has it already
-    for (const auto &[f, n] : downloads()) if (n && is_archive(f) && k->is_file(lower(name_of(f)))) there = f;
-    if (there.empty()) { browser_open(k); return; }
+    std::error_code e;
+    for (auto i = fs::directory_iterator(download_place(k), e); !e && i != fs::directory_iterator(); i.increment(e)) if (is_archive(i->path().string())) there = i->path().string();      // it could not be installed the last time
+    if (there.empty()) for (const auto &[f, n] : downloads()) if (n && is_archive(f) && k->is_file(lower(name_of(f)))) there = f;
+    if (there.empty()) { site_open(k); return; }
     popup = {true, name_of(there), {say("È già nei download: installa questo", "Already downloaded: install this one"), say("Apri la pagina e scarica di nuovo", "Open the page and download again")}, 0, 0,
-             [=](int i) { if (i) browser_open(k); else install_begin(there, k, true); }};
+             [=](int i) { if (i) site_open(k); else install_begin(there, k, true); }};
 }
 void downloads_look() {             // once a second, while the browser downloads
     if (!waiting.mod || working || popup.open || playing || SDL_GetTicks() - waiting.looked < 1000) return;
@@ -606,6 +704,7 @@ void go_page(int by) { page = Page((page + by + PAGES) % PAGES); if (!playing) m
 enum Order { UP, DOWN, TO_LEFT, TO_RIGHT, OK, BACK, NEXT_PAGE, LAST_PAGE, START };
 void order(Order o) {
     keys_used = true;
+    if (site.mod) { if (o == BACK) site_close(); return; }
     if (working) { if (o == BACK && can_cancel) cancel = true; return; }
     if (popup.open) {
         const int n = int(popup.options.size());
@@ -646,6 +745,51 @@ void order(Order o) {
 }
 
 // ---- The picture
+void site_draw(float mx, float my) {
+    const float w = float(width), h = float(height);
+    text(site.mod->name, 24, 38, 30, GOLD, true);
+    float at = w - 14;
+    auto button = [&](const std::string &label, std::function<void()> f) {
+        const float wide = std::max(text_width(label, 19) + 32, 100.0f);
+        const Box o{at - wide, 20, wide, 36};
+        at -= wide + 10;
+        shape(o, 8, o.has(mx, my) ? GOLD : SDL_Color{52, 74, 110, 255});
+        text(label, o.x + wide / 2, o.y + 18, 19, o.has(mx, my) ? INK : PALE, false, MIDDLE);
+        spots.push_back({o, std::move(f)});
+    };
+    button(say("Annulla", "Cancel"), site_close);
+    button(say("Usa il browser", "Use the browser"), [] { const KnownMod *k = site.mod; site_close(); browser_open(k); });
+    if (site.downloading || !site.problem.empty()) button(site.downloading ? say("Cambia mirror", "Change mirror") : say("Riprova", "Try again"), site_mirror);
+    else button(say("Indietro", "Back"), [] { site.talk.tell("back"); });
+    const Box page = site.shown;
+    shape(page, 0, {10, 16, 30, 235});
+    if (!site.downloading) {
+        const float x = w / 2, y = page.y + page.h / 2;
+        if (!site.problem.empty()) { text(say("Non ci sono riuscito", "It did not work"), x, y - 20, 28, GOLD, true, MIDDLE); text(shortened(site.problem, 18, page.w - 60), x, y + 18, 18, RED, false, MIDDLE); }
+        else text(site.loaded && !site.inside ? say("La pagina è in un'altra finestra", "The page is in another window") : say("Apro la pagina...", "Opening the page..."), x, y, 24, DIM, false, MIDDLE);
+        text(say("Premi un mirror: il download parte qui, e la mod si installa da sola.", "Press a mirror: the download starts here, and the mod is installed by itself."), 24, h - 27, 18, PALE);
+        return;
+    }
+    const Box b{w / 2 - 310, h / 2 - 120, 620, 220};
+    shape(b, 14, {20, 32, 54, 255}, {12, 20, 36, 255});
+    text(say("Scarico la mod", "Downloading the mod"), w / 2, b.y + 40, 30, GOLD, true, MIDDLE);
+    text(shortened(site.name, 19, b.w - 60), w / 2, b.y + 78, 19, PALE, false, MIDDLE);
+    const float part = site.size ? std::min(float(double(site.got) / double(site.size)), 1.0f) : 0;
+    const Box bar{b.x + 40, b.y + 108, b.w - 80, 14};
+    shape(bar, 7, {50, 64, 90, 255});
+    if (site.size) { if (part > 0) shape({bar.x, bar.y, std::max(bar.w * part, 14.0f), bar.h}, 7, GOLD); }
+    else { const float t = std::fabs(float(SDL_GetTicks() % 3000) / 1500 - 1); shape({bar.x + (bar.w - 90) * t, bar.y, 90, bar.h}, 7, GOLD); }        // of unknown size
+    u64 speed = 0;
+    if (site.past.size() > 1) { const auto &first = site.past.front(), &last = site.past.back(); if (last.first > first.first && last.second >= first.second) speed = (last.second - first.second) * 1000 / (last.first - first.first); }
+    auto tenths = [](u64 n) { return n >> 30 ? std::to_string(n >> 30) + "." + std::to_string((n >> 20) % 1024 * 10 / 1024) + " GB" : std::to_string(n >> 20) + "." + std::to_string((n >> 10) % 1024 * 10 / 1024) + " MB"; };
+    text(tenths(site.got) + (site.size ? say(" di ", " of ") + tenths(site.size) : ""), bar.x, b.y + 150, 19, PALE);
+    if (site.size) text(std::to_string(int(part * 100)) + "%", w / 2, b.y + 150, 19, GOLD, false, MIDDLE);
+    text(tenths(speed) + "/s", bar.x + bar.w, b.y + 150, 19, PALE, false, RIGHT);
+    if (site.size && speed && site.got < site.size) {
+        const u64 s = (site.size - site.got) / speed + 1;
+        text(s < 60 ? say("Meno di un minuto", "Less than a minute") : s < 3600 ? say("Circa ", "About ") + std::to_string((s + 30) / 60) + say(" min", " min") : say("Circa ", "About ") + std::to_string(s / 3600) + " h " + std::to_string(s % 3600 / 60) + " min", w / 2, b.y + 186, 18, DIM, false, MIDDLE);
+    }
+}
 void draw(float mx, float my) {
     spots.clear(); row_boxes.clear();
     const float w = float(width), h = float(height);
@@ -658,6 +802,7 @@ void draw(float mx, float my) {
         SDL_RenderCopy(renderer, back.texture, nullptr, &to);
         veil({4, 8, 18, 185});
     }
+    if (site.mod) { site_draw(mx, my); return; }
     shape({-20, -20, SIDE + 20, h + 40}, 0, {6, 11, 22, 215});
     shape({SIDE - 1, 0, 1.5f, h}, 0, {222, 180, 112, 0}, {222, 180, 112, 130});
 
@@ -876,7 +1021,7 @@ void launcher(std::string first) {
         int ww, wh, pw, ph;
         SDL_GetWindowSize(window, &ww, &wh); SDL_GetRendererOutputSize(renderer, &pw, &ph);
         for (; fresh; fresh = SDL_PollEvent(&e)) switch (e.type) {
-            case SDL_QUIT: if (working != 2) leaving = true; else if (can_cancel) cancel = true; break;
+            case SDL_QUIT: if (site.mod) site_close(); if (working != 2) leaving = true; else if (can_cancel) cancel = true; break;
             case SDL_KEYDOWN: switch (e.key.keysym.sym) {
                 case SDLK_UP: order(UP); break; case SDLK_DOWN: order(DOWN); break; case SDLK_LEFT: order(TO_LEFT); break; case SDLK_RIGHT: order(TO_RIGHT); break;
                 case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: order(OK); break; case SDLK_ESCAPE: order(BACK); break;
@@ -889,7 +1034,7 @@ void launcher(std::string first) {
                 keys_used = false;
                 if (button && e.button.button != SDL_BUTTON_LEFT) break;
                 if (button) held = -1;
-                if (down && !popup.open && !working && my >= TOP - 8 && my < float(height) - FOOT)
+                if (down && !popup.open && !working && !site.mod && my >= TOP - 8 && my < float(height) - FOOT)
                     for (size_t i = 0; i < row_boxes.size() && i < rows.size(); i++)
                         if (rows[i].slider && row_boxes[i].has(mx, my) && mx > row_boxes[i].x + row_boxes[i].w - 14 - 240 && mx < row_boxes[i].x + row_boxes[i].w - 14 - 36) held = int(i);
                 if (held >= 0 && held < int(rows.size())) {
@@ -924,7 +1069,7 @@ void launcher(std::string first) {
         if (now.connected && std::fabs(now.right[1]) > 0.25f) (popup.open ? popup.scroll : scroll) += now.right[1] * 14;
         before = now;
 
-        work_done(); game_closed(); downloads_look();
+        work_done(); game_closed(); downloads_look(); site_look();
         if (idle && playing == was_playing) continue;
         const float fitting = std::min(float(pw) / 1120, float(ph) / 700);
         if (std::fabs(fitting - scale) > 0.001f) { scale = std::max(fitting, 0.4f); for (Font &f : fonts) { for (auto &g : f.made) if (g.second.texture) SDL_DestroyTexture(g.second.texture); f.made.clear(); } }

@@ -2,6 +2,11 @@
 #include "guest.hpp"
 #include "launcher.hpp"
 #include <SDL.h>
+#include <SDL_syswm.h>
+#include <atomic>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -13,6 +18,8 @@
 #include <commdlg.h>
 #include <shlobj.h>
 #else
+#include <csignal>
+#include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -292,3 +299,110 @@ int run_program(const std::vector<std::string> &words, void (*line)(const std::s
     return WIFEXITED(code) ? WEXITSTATUS(code) : -1;
 }
 #endif
+
+// ---- Another program that answers
+struct Talk::Shared {
+    std::mutex lock; std::deque<std::string> lines; bool over = false;
+#ifdef _WIN32
+    HANDLE in = nullptr, out = nullptr;
+    bool read(char &c) { DWORD n; return ReadFile(out, &c, 1, &n, nullptr) && n; }
+    ~Shared() { if (in) CloseHandle(in); if (out) CloseHandle(out); }
+#else
+    int in = -1, out = -1; pid_t child = -1;
+    bool read(char &c) { return ::read(out, &c, 1) == 1; }
+    ~Shared() { if (in >= 0) close(in); if (out >= 0) close(out); }
+#endif
+};
+bool Talk::start(const std::vector<std::string> &words) {
+    end();
+    auto s = std::make_shared<Shared>();
+#ifdef _WIN32
+    std::string command;
+    for (const std::string &w : words) command += (command.empty() ? "" : " ") + quoted(w);
+    SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE};
+    HANDLE its_in, its_out;
+    if (!CreatePipe(&its_in, &s->in, &a, 0)) return false;
+    if (!CreatePipe(&s->out, &its_out, &a, 0)) { CloseHandle(its_in); return false; }
+    SetHandleInformation(s->in, HANDLE_FLAG_INHERIT, 0); SetHandleInformation(s->out, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOA i{};
+    i.cb = sizeof i; i.dwFlags = STARTF_USESTDHANDLES; i.hStdInput = its_in; i.hStdOutput = its_out; i.hStdError = its_out;
+    PROCESS_INFORMATION p{};
+    const bool good = CreateProcessA(nullptr, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &i, &p);
+    CloseHandle(its_in); CloseHandle(its_out);
+    if (!good) return false;
+    CloseHandle(p.hProcess); CloseHandle(p.hThread);
+#else
+    int down[2], up[2];
+    if (pipe(down)) return false;
+    if (pipe(up)) { close(down[0]); close(down[1]); return false; }
+    std::vector<char *> list;
+    for (const std::string &w : words) list.push_back(const_cast<char *>(w.c_str()));
+    list.push_back(nullptr);
+    signal(SIGPIPE, SIG_IGN);                   // it may close while we write
+    s->child = fork();
+    if (!s->child) { dup2(down[0], 0); dup2(up[1], 1); for (int f : {down[0], down[1], up[0], up[1]}) close(f); execv(list[0], list.data()); _exit(127); }
+    close(down[0]); close(up[1]);
+    s->in = down[1]; s->out = up[0];
+    fcntl(s->in, F_SETFD, FD_CLOEXEC); fcntl(s->out, F_SETFD, FD_CLOEXEC);
+    if (s->child < 0) return false;
+#endif
+    shared = s;
+    std::thread([s] {
+        std::string l;
+        for (char c; s->read(c);) if (c == '\n') { std::lock_guard<std::mutex> g(s->lock); s->lines.push_back(l); l.clear(); } else if (c != '\r') l += c;
+#ifndef _WIN32
+        waitpid(s->child, nullptr, 0);
+#endif
+        std::lock_guard<std::mutex> g(s->lock);
+        s->over = true;
+    }).detach();
+    return true;
+}
+bool Talk::hear(std::string &line) {
+    if (!shared) return false;
+    std::lock_guard<std::mutex> g(shared->lock);
+    if (shared->lines.empty()) return false;
+    line = shared->lines.front(); shared->lines.pop_front();
+    return true;
+}
+bool Talk::over() const { if (!shared) return true; std::lock_guard<std::mutex> g(shared->lock); return shared->over && shared->lines.empty(); }
+void Talk::tell(const std::string &line) {
+    if (!shared) return;
+    const std::string l = line + "\n";
+#ifdef _WIN32
+    DWORD n; WriteFile(shared->in, l.data(), DWORD(l.size()), &n, nullptr);
+#else
+    if (write(shared->in, l.data(), l.size()) < 0) note("no answer to %s", line.c_str());
+#endif
+}
+void Talk::end() {
+    if (!shared) return;
+#ifdef _WIN32
+    CloseHandle(shared->in); shared->in = nullptr;
+#else
+    close(shared->in); shared->in = -1;
+#endif
+    shared.reset();
+}
+std::string own_program() {
+#ifdef _WIN32
+    char self[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, self, sizeof self);
+    return self;
+#else
+    std::error_code e;
+    return fs::read_symlink("/proc/self/exe", e).string();
+#endif
+}
+std::string window_number(SDL_Window *w) {
+    SDL_SysWMinfo i;
+    SDL_VERSION(&i.version);
+    if (!SDL_GetWindowWMInfo(w, &i)) return "0";
+#ifdef _WIN32
+    return std::to_string(uintptr_t(i.info.win.window));
+#elif defined(SDL_VIDEO_DRIVER_X11)
+    return i.subsystem == SDL_SYSWM_X11 ? std::to_string(i.info.x11.window) : "0";
+#else
+    return "0";
+#endif
+}

@@ -23,5 +23,6 @@ jobs:
       - run: tools/ffmpeg.sh windows
       - run: tools/glslang.sh windows
       - run: tools/libarchive.sh windows
+      - run: tools/webview2.sh
       - run: cmake -B build/windows -G Ninja && cmake --build build/windows && cp /mingw64/bin/SDL2.dll build/windows/
       - run: objdump -p build/windows/kotor-reforged.exe | grep -E "DLL Name|ImageBase"; objdump -p build/windows/SDL2.dll | grep "DLL Name"

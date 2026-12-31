@@ -3,7 +3,8 @@
 #include "archive.hpp"
 struct KnownMod {
     const char *id, *name, *italian, *english;  // what it does
-    const char *page;                           // where the player downloads it, with the browser
+    const char *page;                           // about it
+    const char *mirrors;                        // where the player chooses from where to download it
     bool (*is_file)(const std::string &name);   // whether a file, in lower case, looks like its archive
 };
 extern const std::vector<KnownMod> known_mods;

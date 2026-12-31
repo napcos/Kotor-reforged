@@ -36,6 +36,7 @@ fi
 [ -d "$build/ffmpeg-$1" ] || "$root/tools/ffmpeg.sh" "$1"
 [ -d "$build/glslang-$1" ] || "$root/tools/glslang.sh" "$1"
 [ -d "$build/libarchive-$1" ] || "$root/tools/libarchive.sh" "$1"
+[ "$1" = linux ] || [ -d "$build/webview2" ] || "$root/tools/webview2.sh"
 if [ "$1" = linux ]; then
     # SDL 2.32.10 as compiled on an old system for the Python package pysdl2-dll; the program itself is linked with the one of this system
     python3 -m zipfile -e "$build/get/SDL2-linux.whl" "$work/sdl"
@@ -83,7 +84,8 @@ cp "$work/nasm/LICENSE" "$out/licenses/third_party/nasm.txt"
 cp "$build/libarchive-$1"/*.txt "$out/licenses/third_party/"
 if [ "$1" = linux ]; then $strip -o "$out/kotor-reforged" "$work/program/kotor-reforged"; else cp "$work/program/kotor-reforged.exe" "$out/"; fi      # the other one is already stripped
 if [ "$1" = windows ]; then
-    cp "$work/sdl/x86_64-w64-mingw32/bin/SDL2.dll" "$out/"
+    cp "$work/sdl/x86_64-w64-mingw32/bin/SDL2.dll" "$build/webview2/WebView2Loader.dll" "$out/"
+    cp "$build/webview2/webview2.txt" "$out/licenses/third_party/"
     sed 's/$/\r/' "$root/tools/release/README-Windows.txt" >"$out/README.txt"
     rm -f "$build/KOTOR-Reforged-Windows-x64.zip"
     (cd "$work" && python3 -m zipfile -c "$build/KOTOR-Reforged-Windows-x64.zip" KOTOR-Reforged)

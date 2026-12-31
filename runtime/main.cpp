@@ -3,6 +3,7 @@
 #include "version.hpp"
 #include "files.hpp"
 #include "launcher.hpp"
+#include "web.hpp"
 #include <SDL.h>
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +19,7 @@ static LONG WINAPI crashed(EXCEPTION_POINTERS *p) {
 #endif
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !std::strcmp(argv[1], "--web")) return web_page(argc - 2, argv + 2);
 #ifdef _WIN32
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");        // sizes in real pixels
 #endif

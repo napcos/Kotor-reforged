@@ -1,5 +1,6 @@
 // The window before the game: its folder, the picture, the sound, the controller. And the places of our own files.
 #pragma once
+#include <memory>
 #include <string>
 #include <vector>
 enum Language { SYSTEM, ITALIAN, ENGLISH };
@@ -30,6 +31,23 @@ void look_for_updates(bool yes);                // and remembers it
 std::string quoted(const std::string &word);     // for a command line of Windows
 // Runs a program without a window of its own, and gives each line that it writes
 int run_program(const std::vector<std::string> &words, void (*line)(const std::string &));
+
+// A program that is asked and answers by lines, while the launcher goes on
+class Talk {
+public:
+    bool start(const std::vector<std::string> &words);
+    bool hear(std::string &line);               // false when there is nothing new
+    bool over() const;                          // it ended, and all was heard
+    void tell(const std::string &line);
+    void end();                                 // it sees the end of its input, and closes
+    ~Talk() { end(); }
+private:
+    struct Shared;
+    std::shared_ptr<Shared> shared;
+};
+std::string own_program();
+struct SDL_Window;
+std::string window_number(SDL_Window *w);       // for another program that draws in it; "0" when it cannot
 
 // The game is another process of this program: it wants memory at fixed places, which the launcher may have taken.
 // Waits for its end and gives its code; -1 when it did not start
