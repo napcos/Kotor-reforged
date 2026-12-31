@@ -399,6 +399,7 @@ std::string menus_folder() {
         if (e) { note("no folder %s: the menus of the game are used", folder.c_str()); return std::string(); }
         make_panels(folder);
         menus_draw(folder, menu_space().scale);
+        portraits_make(folder);
         // Two colours of the program: of words that are off, and of the ones pointed at
         const float off[3] = {0.36f, 0.44f, 0.53f}, lit[3] = {1, 1, 1};
         *at<u32>(TEXT_TABLE + 0x4c) = import_dynamic("text_lines", text_lines);

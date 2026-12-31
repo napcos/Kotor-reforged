@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <map>
 
 namespace {
@@ -139,4 +140,50 @@ std::vector<std::pair<std::string, std::string>> game_files(u32 type) {
         if (u64(at_) + size <= patch.size()) found[name_at(patch, names + 24ull * i)] = patch.substr(at_, size);
     }
     return {found.begin(), found.end()};
+}
+
+// Where each file is: what comes later in the search wins
+std::string game_file(const std::string &name, u32 type) {
+    struct Spot { std::string path; u64 at; u32 size; };        // size 0: the archive says it
+    static const std::map<std::pair<std::string, u32>, Spot> all = [] {
+        std::map<std::pair<std::string, u32>, Spot> m;
+        const std::string key = whole(host_path(".\\chitin.key"));
+        const u32 files = word(key, 8), count = word(key, 12), file_table = word(key, 16), table = word(key, 20);
+        std::vector<std::string> paths;
+        for (u32 i = 0; i < files && file_table + 12ull * (i + 1) <= key.size(); i++) paths.push_back(host_path((".\\" + key.substr(std::min<size_t>(word(key, file_table + 12ull * i + 4), key.size()), word(key, file_table + 12ull * i + 8) & 0xffff)).c_str()));
+        for (u32 i = 0; i < count && table + 22ull * (i + 1) <= key.size(); i++) {
+            const size_t p = table + 22ull * i; const u32 id = word(key, p + 18);
+            if (id >> 20 < paths.size()) m[{name_at(key, p), word(key, p + 16) & 0xffff}] = {paths[id >> 20], id & 0xfffff, 0};
+        }
+        for (const char *pack : {".\\TexturePacks\\swpc_tex_tpa.erf", ".\\patch.erf"}) {
+            const std::string path = host_path(pack);
+            FILE *f = fopen(path.c_str(), "rb");
+            if (!f) continue;
+            std::string h(160, 0);
+            if (fread(h.data(), 1, h.size(), f) == h.size()) {
+                const u32 many = std::min(word(h, 16), 100000u), names = word(h, 24), places = word(h, 28);
+                std::string a(24ull * many, 0), b(8ull * many, 0);
+                if (!fseek(f, long(names), SEEK_SET) && fread(a.data(), 1, a.size(), f) == a.size() && !fseek(f, long(places), SEEK_SET) && fread(b.data(), 1, b.size(), f) == b.size())
+                    for (u32 i = 0; i < many; i++) if (const u32 size = word(b, 8ull * i + 4)) m[{name_at(a, 24ull * i), word(a, 24ull * i + 20) & 0xffff}] = {path, word(b, 8ull * i), size};
+            }
+            fclose(f);
+        }
+        std::error_code e;
+        for (const auto &f : std::filesystem::directory_iterator(host_path(".\\override"), e)) {
+            std::string n = f.path().filename().string(), end;
+            for (char &c : n) if (c >= 'A' && c <= 'Z') c = char(c + 32);
+            if (const size_t dot = n.rfind('.'); dot != std::string::npos) { end = n.substr(dot + 1); n.resize(dot); }
+            for (const auto &[ending, t] : {std::pair<const char *, u32>{"mdl", 2002}, {"mdx", 3008}, {"tpc", 3007}, {"tga", 3}, {"2da", 2017}}) if (end == ending) { std::error_code no; if (const auto size = f.file_size(no); !no && size && size < 1u << 28) m[{n, t}] = {f.path().string(), 0, u32(size)}; }
+        }
+        return m;
+    }();
+    const auto i = all.find({name, type});
+    if (i == all.end()) return "";
+    Spot s = i->second; std::string d;
+    FILE *f = fopen(s.path.c_str(), "rb");
+    if (!f) return "";
+    if (!s.size) { u32 h[5], e[4]; if (fread(h, 4, 5, f) == 5 && !fseek(f, long(h[4] + 16 * s.at), SEEK_SET) && fread(e, 4, 4, f) == 4 && e[2] < 1 << 28) { s.at = e[1]; s.size = e[2]; } }
+    if (s.size && !fseek(f, long(s.at), SEEK_SET)) { d.resize(s.size); if (fread(d.data(), 1, d.size(), f) != d.size()) d.clear(); }
+    fclose(f);
+    return d;
 }

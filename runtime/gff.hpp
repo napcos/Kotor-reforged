@@ -30,3 +30,5 @@ std::string write(const char *kind, const Struct &top);
 }
 // All the files of a type that come with the game, by name in small letters. Files of the player in "override" are not looked at
 std::vector<std::pair<std::string, std::string>> game_files(u32 type);
+// One file, by its name in small letters: of the player's "override", or of the game with its largest textures. "" when there is none
+std::string game_file(const std::string &name, u32 type);

@@ -19,3 +19,4 @@ std::string menu_button(int width, int height, bool lit);   // the name of their
 void play_keep();                               // the picture is as it is now
 void play_show();
 void play_forget();
+void portraits_make(const std::string &folder); // portraits.cpp: the faces of the characters, from their models
