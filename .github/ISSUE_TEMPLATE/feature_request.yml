@@ -1,0 +1,48 @@
+name: Feature request
+description: Suggest something new, or an improvement, for KOTOR Reforged
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for your idea. Please look through the [requests already made](https://github.com/napcos/Kotor-reforged/issues?q=is%3Aissue+label%3Aenhancement) first, and write one idea per request.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of the project is it about?
+      options:
+        - Graphics (shadows, ray tracing, resolution)
+        - Interface (HUD and menus)
+        - Controller, keyboard and mouse
+        - Launcher, updates and settings
+        - Mods
+        - Gameplay
+        - Audio and movies
+        - Performance
+        - Platforms (Windows, Linux, Steam Deck, others)
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: Describe the feature, and how it would work for the player.
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Why would it help?
+      description: What is missing or awkward today? If you work around it in some way, tell us how.
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots, sketches, links to mods or to other games that do it. Please do not attach files of the game.
+    validations:
+      required: false
