@@ -1,6 +1,6 @@
 // The game closes its window and opens another one before and after each movie. In between, the desktop would be seen,
 // and Windows gives the front to another program, which the game may then not get back: it stays behind.
-// SDL also minimizes a window that fills the screen when a second one does.
+// SDL also minimizes a window that fills the screen when a second one does: on Windows ours are not of that kind, see window.cpp.
 // The original has a black window of its own for this, "Knights Cinematic Backdrop", but asks for it with the wrong class and never gets it.
 #include "curtain.hpp"
 #include "guest.hpp"
@@ -21,6 +21,7 @@ static bool in_place() {
 #include <windows.h>
 static std::atomic<HWND> curtain;
 static std::atomic<bool> up;
+static std::atomic<u32> changed;            // when a new window took the place of one that was in front; 0: nothing to look after
 constexpr UINT RAISE = WM_APP + 1, LOWER = WM_APP + 2;
 
 static bool ours_in_front() { DWORD process = 0; GetWindowThreadProcessId(GetForegroundWindow(), &process); return process == GetCurrentProcessId(); }
@@ -67,14 +68,42 @@ void curtain_close(SDL_Window *w) {
     static const bool started = start();
     if (started) { first_picture = 0; up = true; SendMessageA(curtain, RAISE, 0, LPARAM(&r)); }
 }
-void curtain_front(SDL_Window *w) { if (up && ours_in_front()) { first_picture = 0; SDL_RaiseWindow(w); } }
+void curtain_front(SDL_Window *w) {
+    if (!up) return;
+    changed = SDL_GetTicks() | 1;
+    if (ours_in_front()) { first_picture = 0; SDL_RaiseWindow(w); }
+}
 void curtain_open(SDL_Window *w) {
     if (!up) return;
     if (GetForegroundWindow() == curtain) SDL_RaiseWindow(w);       // or the front would go to another program
     if (in_place()) curtain_drop();
 }
 void curtain_drop() { if (up) SendMessageA(curtain, LOWER, 0, 0); }
-void curtain_poll() {}
+// The system or a program may still have put the game behind or minimized it: then it comes back, once for each change of window.
+// Not if the player is going to another program.
+void curtain_poll(SDL_Window *w) {
+    if (!changed || !w) return;
+    const u32 passed = SDL_GetTicks() - changed;
+    if (passed > 3000 || GetAsyncKeyState(VK_MENU) < 0 || GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0) { changed = 0; return; }
+    if (passed < 200) return;
+    SDL_SysWMinfo i; SDL_VERSION(&i.version);
+    if (!SDL_GetWindowWMInfo(w, &i)) return;
+    const HWND h = i.info.win.window, front = GetForegroundWindow();
+    if (GetWindowThreadProcessId(h, nullptr) != GetCurrentThreadId()) return;
+    const bool small = IsIconic(h);
+    if (!small && (!front || ours_in_front())) return;
+    changed = 0;
+    char name[64] = "";
+    if (front) GetClassNameA(front, name, sizeof name);
+    note("after a change of window the game was %s, with \"%s\" in front: it comes back", small ? "minimized" : "behind", name);
+    if (small) ShowWindow(h, SW_RESTORE);
+    // Windows gives the front only to who has it, or shares its input
+    const DWORD other = front && !ours_in_front() && !IsHungAppWindow(front) ? GetWindowThreadProcessId(front, nullptr) : 0;
+    const bool shared = other && AttachThreadInput(GetCurrentThreadId(), other, TRUE);
+    for (HWND place : {HWND_TOPMOST, HWND_NOTOPMOST}) SetWindowPos(h, place, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);      // above the others even without the front
+    SetForegroundWindow(h);
+    if (shared) AttachThreadInput(GetCurrentThreadId(), other, FALSE);
+}
 #else
 // Here it is a window that the window manager does not handle, above the others
 static SDL_Window *curtain;
@@ -92,5 +121,5 @@ void curtain_close(SDL_Window *w) {
 void curtain_front(SDL_Window *) { first_picture = 0; }
 void curtain_open(SDL_Window *) { if (curtain && in_place()) curtain_drop(); }
 void curtain_drop() { if (curtain) SDL_DestroyWindow(curtain); curtain = nullptr; }
-void curtain_poll() { if (curtain && SDL_GetTicks() - since > LONGEST) curtain_drop(); }
+void curtain_poll(SDL_Window *) { if (curtain && SDL_GetTicks() - since > LONGEST) curtain_drop(); }
 #endif

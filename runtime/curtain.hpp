@@ -5,4 +5,4 @@ void curtain_close(SDL_Window *w);      // covers the place of a window, before 
 void curtain_front(SDL_Window *w);      // a new window is on the screen
 void curtain_open(SDL_Window *w);       // and it has a picture: for each one
 void curtain_drop();                    // at once, for a message to the player
-void curtain_poll();
+void curtain_poll(SDL_Window *w);       // often, with the window in use, if any

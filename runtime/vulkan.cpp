@@ -7,7 +7,19 @@
 #include <SDL_vulkan.h>
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <map>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <vulkan/vulkan_win32.h>
+#undef near
+#undef far
+static bool surface2, shared_screen;        // VK_KHR_get_surface_capabilities2, VK_EXT_full_screen_exclusive
+#endif
 
 #define X(n) PFN_vk##n vk##n;
 VULKAN_FUNCTIONS(X)
@@ -33,6 +45,14 @@ void gpu_start(SDL_Window *any) {
     SDL_Vulkan_GetInstanceExtensions(any, &count, nullptr);
     std::vector<const char *> extensions(count);
     SDL_Vulkan_GetInstanceExtensions(any, &count, extensions.data());
+#ifdef _WIN32
+    auto list = reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(get(nullptr, "vkEnumerateInstanceExtensionProperties"));
+    u32 known = 0;
+    list(nullptr, &known, nullptr);
+    std::vector<VkExtensionProperties> all(known);
+    list(nullptr, &known, all.data());
+    for (const VkExtensionProperties &x : all) if (!strcmp(x.extensionName, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) { surface2 = true; extensions.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME); }
+#endif
     const bool validate = getenv("KOTOR_VALIDATE");
     const char *layer = "VK_LAYER_KHRONOS_validation";
     if (validate) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
@@ -89,6 +109,15 @@ void gpu_start(SDL_Window *any) {
     use.samplerAnisotropy = gpu.features.samplerAnisotropy; use.wideLines = gpu.features.wideLines;
     use.largePoints = gpu.features.largePoints; use.fillModeNonSolid = gpu.features.fillModeNonSolid;
     std::vector<const char *> with{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+#ifdef _WIN32
+    u32 offered = 0;
+    vkEnumerateDeviceExtensionProperties(gpu.physical, nullptr, &offered, nullptr);
+    std::vector<VkExtensionProperties> names(offered);
+    vkEnumerateDeviceExtensionProperties(gpu.physical, nullptr, &offered, names.data());
+    for (const VkExtensionProperties &x : names) if (surface2 && !strcmp(x.extensionName, "VK_EXT_full_screen_exclusive")) { shared_screen = true; with.push_back("VK_EXT_full_screen_exclusive"); }
+    note("the driver %s be told to share the screen", shared_screen ? "can" : "cannot");
+#endif
+    const u32 basic = u32(with.size());
     RayFeatures ray_features;
     bool rays = rays_prepare(get, instance, with, ray_features);
     use.shaderStorageImageExtendedFormats = rays;
@@ -96,7 +125,7 @@ void gpu_start(SDL_Window *any) {
     VkResult made = vkCreateDevice(gpu.physical, &d, nullptr, &gpu.device);
     if (made < 0 && rays) {         // then without them
         note("no ray tracing: vkCreateDevice gives %d", made);
-        rays = false; use.shaderStorageImageExtendedFormats = VK_FALSE; d.pNext = nullptr; d.enabledExtensionCount = 1;
+        rays = false; use.shaderStorageImageExtendedFormats = VK_FALSE; d.pNext = nullptr; d.enabledExtensionCount = basic;
         made = vkCreateDevice(gpu.physical, &d, nullptr, &gpu.device);
     }
     check(made, "vkCreateDevice");
@@ -429,6 +458,11 @@ static bool make_chain(Target &t, int interval) {
     VkCompositeAlphaFlagBitsKHR alpha = s.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VkCompositeAlphaFlagBitsKHR(s.supportedCompositeAlpha & (~s.supportedCompositeAlpha + 1));
     VkSwapchainCreateInfoKHR c{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, nullptr, 0, t.surface, images, format.format, format.colorSpace, e, 1, VK_IMAGE_USAGE_TRANSFER_DST_BIT,
         VK_SHARING_MODE_EXCLUSIVE, 0, nullptr, s.currentTransform, alpha, mode, VK_TRUE, before};
+#ifdef _WIN32
+    // A driver may take the whole screen for a window of that size, and then minimize it when another window comes, as around each movie
+    const VkSurfaceFullScreenExclusiveInfoEXT shared{VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT, nullptr, VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT};
+    if (shared_screen) c.pNext = &shared;
+#endif
     VkSwapchainKHR made;
     r = vkCreateSwapchainKHR(gpu.device, &c, nullptr, &made);
     drop_chain(t);

@@ -172,6 +172,7 @@ void input_poll() {
         case SDL_WINDOWEVENT:
         {   // only a real change of the window in use: the game also opens and closes windows itself
             Window *w = find(main_window);
+            if (e.window.event == SDL_WINDOWEVENT_MINIMIZED) note("window %u was minimized", e.window.windowID);
             if (!w || !w->shown || e.window.windowID != SDL_GetWindowID(w->sdl)) break;
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST && w->active && !focus_lost) focus_lost = SDL_GetTicks() | 1;
             if (e.window.event != SDL_WINDOWEVENT_FOCUS_GAINED) break;
@@ -206,7 +207,7 @@ void input_poll() {
             input_wheel(e.wheel.y);
             break;
     }
-    curtain_poll();
+    { Window *w = find(main_window); curtain_poll(w && w->shown ? w->sdl : nullptr); }
     { Window *w = find(main_window); pad_poll(w && w->active); }
     // The game stops a movie when another program comes to the front, not when it changes between its own windows
     if (focus_lost && SDL_GetTicks() - focus_lost > 250) {
@@ -244,8 +245,14 @@ static u32 win_CreateWindowExA(u32 ex, const char *cls, const char *title, u32 s
         VideoTurn turn;
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24); SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
         SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
-        n.sdl = SDL_CreateWindow(title ? title : "", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, display().window_width, display().window_height,
-                                 window_kind | SDL_WINDOW_HIDDEN | (display().full ? u32(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0));
+        int left = SDL_WINDOWPOS_CENTERED, top = SDL_WINDOWPOS_CENTERED, width = display().window_width, height = display().window_height;
+        u32 kind = window_kind | SDL_WINDOW_HIDDEN | (display().full ? u32(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0);
+#ifdef _WIN32
+        // A window without borders, as large as the screen. SDL minimizes its "full screen" windows when another one opens, which is
+        // what the game does around each movie: Windows may then bring another program to the front.
+        if (SDL_Rect r; display().full && !SDL_GetDisplayBounds(0, &r)) { left = r.x; top = r.y; width = r.w; height = r.h; kind = window_kind | SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS; }
+#endif
+        n.sdl = SDL_CreateWindow(title ? title : "", left, top, width, height, kind);
     }
     if (!n.sdl) stop("cannot open a window: %s", SDL_GetError());
     n.thread = guest->id; n.procedure = classes[cls]; n.style = style; n.ex_style = ex; n.place = {x, y, x + w, y + h}; n.title = title ? title : "";
