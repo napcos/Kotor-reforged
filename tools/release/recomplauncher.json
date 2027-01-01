@@ -44,7 +44,8 @@
     "args": [
       "--game={input:game}",
       "--data={data}"
-    ]
+    ],
+    "opens": "game"
   },
   "config": [
     {
@@ -67,6 +68,17 @@
     }
   ],
   "settings": [
+    {
+      "id": "play",
+      "label": "Play Opens",
+      "group": "Mods",
+      "in": "args",
+      "help": "Our Mods page downloads, adds, turns off and deletes mods, and can start the game too. Put this back on The Game when you are done.",
+      "choices": [
+        { "label": "The Game", "args": [] },
+        { "label": "Our Mods Page", "args": ["--mods"] }
+      ]
+    },
     {
       "id": "format",
       "label": "Aspect Ratio",
@@ -666,8 +678,15 @@
       {
         "path": "{data}"
       }
+    ],
+    "mods": [
+      { "path": "{input:game}/Override", "if": "{input:game}/Override" },
+      { "path": "{input:game}/override" }
     ]
   },
+  "actions": [
+    { "id": "mods", "label": "Open Mods Folder", "help": "The override folder of the game: the loose files of a mod go here.", "open": "mods" }
+  ],
   "exit_codes": { "13": "The swkotor.exe of Steam is encrypted: pick the one of GOG 1.03 too.", "14": "This swkotor.exe is not the one of GOG 1.03, the only one that can be converted.", "15": "The game is not in this folder, or swkotor.exe is missing." },
   "system": {
     "windows": {

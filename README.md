@@ -77,6 +77,8 @@ In desktop mode, copy the AppImage to the Deck, make it executable (Properties, 
 
 The packages hold a [`recomplauncher.json`](tools/release/recomplauncher.json) for [RecompLauncher](https://github.com/elripalda/RecompLauncher): it asks for the folder of the game, converts `swkotor.exe`, shows our settings on the page of the game and starts it without our launcher.
 
+For mods, *Open Mods Folder* opens the `override` folder of the game, and *Play Opens: Our Mods Page* makes Play open our launcher at its page [Mods](#mods), until you put it back on *The Game*. RecompLauncher reads the file of the installed release: if ray tracing or ambient occlusion are missing from the settings, update the game there (they came with 0.4 and 0.5).
+
 ### Mods
 
 The page Mods has a list of chosen mods, and *Add a mod* for any other in a zip, 7z or rar file. Their files go to the `override` folder of the game: the content of the `override` folder of the archive if it has one, or else all the files that the game can read there. If an archive has more versions of the same files in different folders, the launcher asks which one.
@@ -102,6 +104,7 @@ Under RecompLauncher, which updates by itself, this is off. A program compiled b
 | `--game FOLDER`, or only `FOLDER` | starts the game in that folder, without the launcher |
 | `--data FOLDER` | keeps `kotor.img`, the logs and our own notes in that folder. The variable `RECOMPLAUNCHER_DATA` does the same |
 | `--prepare` | with `--game`, makes `kotor.img` without a window and ends. It writes lines such as `progress 0.45 Converting swkotor.exe`. Codes: 0 done, 13 encrypted `swkotor.exe`, 14 not the one of GOG 1.03, 15 no game in the folder, 1 other errors |
+| `--mods` | opens the launcher at its page Mods, also together with `--game` |
 | `--program FILE` | with `--prepare`, a `swkotor.exe` that is not in the folder of the game |
 
 ### With a controller

@@ -1002,10 +1002,11 @@ int prepare_game(const std::string &where, const std::string &program) {
     return 0;
 }
 
-void launcher(std::string first) {
+void launcher(std::string first, bool mods) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { stop("SDL: %s", SDL_GetError()); }
     pad_start();
     folder = first;
+    if (mods) page = MODS;
     stbtt_InitFont(&fonts[0].info, font_text, 0); stbtt_InitFont(&fonts[1].info, font_title, 0);
     picture_load(logo, logo_png, size_t(logo_png_end - logo_png));
     for (const std::string &place : reforged_places()) if (back.bits.empty())

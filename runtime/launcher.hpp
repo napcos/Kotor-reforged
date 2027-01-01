@@ -57,4 +57,4 @@ int run_game(const std::string &folder);
 // 13 for the encrypted program of Steam, 14 for one that is not GOG 1.03, 15 without the game, 1 for the rest
 int prepare_game(const std::string &folder, const std::string &exe);
 
-void launcher(std::string folder);              // stays open during the game
+void launcher(std::string folder, bool mods = false);              // stays open during the game

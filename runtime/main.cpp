@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");        // sizes in real pixels
 #endif
     std::string game, data, exe;        // --game FOLDER --data FOLDER --program swkotor.exe, also written --game=FOLDER
-    bool prepare = false;
+    bool prepare = false, mods = false;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         auto value = [&](const char *name, std::string &to) {
@@ -37,13 +37,18 @@ int main(int argc, char **argv) {
             return true;
         };
         if (a == "--prepare") prepare = true;
+        else if (a == "--mods") mods = true;
         else if (!value("--game", game) && !value("--data", data) && !value("--program", exe)) {
-            if (a[0] == '-') { fprintf(stderr, "usage: kotor-reforged [--game] FOLDER [--data FOLDER] [--prepare [--program swkotor.exe]]\n"); return 2; }
+            if (a[0] == '-') { fprintf(stderr, "usage: kotor-reforged [--game] FOLDER [--data FOLDER] [--mods | --prepare [--program swkotor.exe]]\n"); return 2; }
             game = a;
         }
     }
     places_start(data);
     if (prepare) return prepare_game(game, exe);
+    if (mods) {             // the launcher at its page Mods, for other launchers
+        launcher(game.empty() ? find_game() : game, true);
+        return 0;
+    }
     if (game.empty() && !getenv("KOTOR_QUIET")) {
         launcher(find_game());
         return 0;
