@@ -275,7 +275,8 @@ void prompts_draw(const std::string &folder, float s) {
     }
     static const struct { const char *name, *italian, *english; } words[] = {
         {"rfp_ok", "Conferma", "Select"}, {"rfp_back", "Indietro", "Back"}, {"rfp_tabs", "Schede", "Tabs"}, {"rfp_who", "Personaggio", "Character"},
-        {"rfp_choose", "Scegli", "Choose"}, {"rfp_next", "Continua", "Continue"}, {"rfp_target", "Bersaglio", "Target"}, {"rfp_act", "Azione", "Action"}};
+        {"rfp_choose", "Scegli", "Choose"}, {"rfp_next", "Continua", "Continue"}, {"rfp_target", "Bersaglio", "Target"}, {"rfp_act", "Azione", "Action"},
+        {"rfp_hold", "Tieni premuto per cambiare", "Hold to change"}};
     for (const auto &i : words) {
         const char *text = game_italian() ? i.italian : i.english;
         const float width = std::ceil(letters.width(text, 15)) + 12;

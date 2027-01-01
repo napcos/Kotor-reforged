@@ -176,8 +176,51 @@ static u32 asked;                       // when the game last asked for commands
 static PadSettings settings;
 static PadState now;
 static std::vector<std::pair<int, bool>> commands;      // begun or ended, for the next time the game asks
-static int held[PAD_BUTTONS];           // what each button did, to be undone: 0, a key, MOUSE + button, or COMMAND + its number
-constexpr int MOUSE = 0x10000, COMMAND = 0x20000;
+static int held[PAD_BUTTONS];           // what each button did, to be undone: 0, a key, MOUSE + button, COMMAND + its number, or SLOT + it
+constexpr int MOUSE = 0x10000, COMMAND = 0x20000, SLOT = 0x40000;
+
+// The seven slots of the actions hold a list each: abilities, powers, things. With the mouse their arrows choose in it, with the
+// keyboard Shift and the number of the slot. Here a button held down goes to the next one again and again, and a short press,
+// when it ends, uses the one shown. Where there is nothing to choose, the button acts at once
+constexpr u32 HOLD = 400, REPEAT = 450, SHOW = 1800;        // milliseconds
+constexpr u32 TARGET = 0xbc, SLOT_SIZE = 0x71c, NEXT_OWN = 0x688820, NEXT_TARGET = 0x6865b0, LOWER_ARROW = 0x54c;
+static struct { u32 next; bool changed; } slots[PAD_BUTTONS];
+static u32 lit, lit_until;              // the arrow shown as under the mouse: the game then writes the name of what was chosen
+
+static u32 main_panel() {
+    u32 p = *at<u32>(0x7a39fc);
+    for (u32 offset : {4u, 4u, 0x40u, 0x90u}) if (p) p = *at<u32>(p + offset);
+    return p;
+}
+static int own_slot(int command) { return command == 232 ? 0 : command == 234 ? 1 : command == 238 ? 2 : command == 236 ? 3 : -1; }
+static int target_slot(int command) { return command == 226 || command == 228 || command == 230 ? (command - 226) / 2 : -1; }
+bool pad_can_choose(int command) {      // the slot of this command has more than one thing
+    const u32 m = main_panel();
+    if (!m) return false;
+    if (const int i = own_slot(command); i >= 0) return *at<i32>(m + 0x78 + 12 * u32(i)) > 1;
+    const int i = target_slot(command);
+    return i >= 0 && *at<u8>(m + TARGET + 0x1aec) & 1 && *at<i32>(m + TARGET + 4 + 12 * u32(i)) > 1;
+}
+bool pad_choosing() { return lit != 0; }
+static void unlight() { if (lit) *at<u32>(lit) &= ~1u; lit = 0; }
+static void choose_next(int command) {
+    const u32 m = main_panel();
+    const int own = own_slot(command);
+    const u32 i = u32(own >= 0 ? own : target_slot(command));
+    unlight();
+    if (own >= 0) { call_method(guest_function(NEXT_OWN), m, i); *at<u32>(m + 0x1bc4) = i; }
+    else { call_method(guest_function(NEXT_TARGET), m + TARGET, i); *at<u8>(m + TARGET + 0x1aeb) = u8(i); }
+    lit = (own >= 0 ? m + 0x772c : m + TARGET + 0x54) + SLOT_SIZE * i + LOWER_ARROW + 0x44;
+    *at<u32>(lit) |= 1; lit_until = SDL_GetTicks() + SHOW;
+}
+static void slots_held() {              // while the game asks for its commands
+    const u32 time = SDL_GetTicks();
+    if (lit && i32(time - lit_until) >= 0) unlight();
+    for (int b = 0; b < PAD_BUTTONS; b++) if (held[b] >= SLOT && i32(time - slots[b].next) >= 0 && pad_can_choose(held[b] - SLOT)) {
+        choose_next(held[b] - SLOT);
+        slots[b] = {time + REPEAT, true};
+    }
+}
 
 static void dead_zone(float *stick) {   // round, and with the rest from 0 to 1
     const float length = std::hypot(stick[0], stick[1]), zone = settings.dead_zone / 100.0f;
@@ -185,6 +228,7 @@ static void dead_zone(float *stick) {   // round, and with the rest from 0 to 1
     stick[0] *= scale; stick[1] *= scale;
 }
 static void press(int b, int what) {
+    if (what >= COMMAND && pad_can_choose(what - COMMAND)) { held[b] = what - COMMAND + SLOT; slots[b] = {SDL_GetTicks() + HOLD, false}; return; }
     held[b] = what;
     if (what >= COMMAND) commands.push_back({what - COMMAND, true});
     else if (what >= MOUSE) input_button(what - MOUSE, true); else input_key(what, true);
@@ -193,7 +237,8 @@ static void release(int b) {
     const int what = held[b];
     held[b] = 0;
     if (!what) return;
-    if (what >= COMMAND) commands.push_back({what - COMMAND, false});
+    if (what >= SLOT) { if (!slots[b].changed) for (bool begun : {true, false}) commands.push_back({what - SLOT, begun}); }
+    else if (what >= COMMAND) commands.push_back({what - COMMAND, false});
     else if (what >= MOUSE) input_button(what - MOUSE, false); else input_key(what, false);
 }
 
@@ -220,7 +265,7 @@ void pad_poll(bool active) {
     if (!settings.enabled) return;
     const PadState before = now;
     now = pad_read();
-    if (!active || !now.connected) now = PadState{};
+    if (!active || !now.connected) { now = PadState{}; for (int &h : held) if (h >= SLOT) h = 0; }       // this is not the player's release
     if (settings.swap_sticks) { std::swap(now.left[0], now.right[0]); std::swap(now.left[1], now.right[1]); }
     dead_zone(now.left); dead_zone(now.right);
     if (std::any_of(now.button, now.button + PAD_BUTTONS, [](bool b) { return b; }) || now.left[0] || now.left[1] || now.right[0] || now.right[1]) in_use = true;
@@ -327,6 +372,7 @@ static void get_events(Guest &g) {
         ++*at<u32>(count); ++*at<u32>(self + 0x150);
     }
     commands.clear();
+    if (where == IN_PLAY || where == IN_FREELOOK) slots_held();
     if (where == IN_MENU || where == IN_DIALOG) {
         const u32 *l = at<u32>(list), *known = at<u32>(at<u32>(self + 0x128)[0]);
         for (u32 i = 0; i < l[1]; i++) {

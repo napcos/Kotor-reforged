@@ -115,6 +115,11 @@ In menus, the directional buttons or the left stick move from one button to the 
 - **Pazaak**: choose a card of your hand and press A to play it.
 - **Name of the character**: *Random name* gives another one. A name of your own needs a keyboard, or the one of Steam. Games can be saved without a name.
 
+While playing, each slot of actions, powers and items can hold more than one thing:
+
+- **A short press** of its button uses the one shown. It acts when the button is released.
+- **Holding the button** goes to the next one, and on to the others until you let go. Nothing is used, and the name of each one is shown above the slots.
+
 ### The new interface
 
 It is on at first. Its pictures are drawn by the program, and the 3D parts use the models of your copy of the game:

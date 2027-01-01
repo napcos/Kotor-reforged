@@ -36,4 +36,6 @@ void pad_arrow_gone();          // the game took the arrow away: the next time i
 enum PadContext { IN_PLAY, IN_MINIGAME, IN_MENU, IN_DIALOG, IN_FREELOOK, IN_MOVIE, IN_NOTHING };
 struct PadShown { bool on = false, second = false; PadContext context = IN_NOTHING; PadLabels labels = PAD_XBOX; };
 PadShown pad_shown();
+bool pad_can_choose(int command);       // this command is a slot of actions with more than one thing: its button, held down, changes it
+bool pad_choosing();                    // the name of what was chosen so is on the screen
 const PadSettings &pad_settings();      // of the game

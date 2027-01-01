@@ -691,7 +691,8 @@ void make_rows() {
         const std::string shoulder = pad_label(PAD_LB, labels);
         for (int set = 0; set < 2; set++) {
             rows.push_back({set ? say("Tenendo premuto ", "While holding ") + shoulder : say("Tasti durante il gioco", "In-game buttons"),
-                            set ? say("Con la levetta destra si muove anche il puntatore: ", "The right stick also moves the pointer: ") + std::string(pad_label(PAD_RT, labels)) + say(" e ", " and ") + pad_label(PAD_LT, labels) + say(" sono i tasti del mouse", " are the mouse buttons") : "", {}, 0, false, nullptr, nullptr});
+                            set ? say("Con la levetta destra si muove anche il puntatore: ", "The right stick also moves the pointer: ") + std::string(pad_label(PAD_RT, labels)) + say(" e ", " and ") + pad_label(PAD_LT, labels) + say(" sono i tasti del mouse", " are the mouse buttons")
+                                : say("Azioni, poteri e oggetti: un tocco usa quello mostrato, tenendo premuto il tasto si passa al successivo", "Actions, powers and items: a short press uses the one shown, holding the button goes to the next one"), {}, 0, false, nullptr, nullptr});
             for (int b = 0; b < PAD_BUTTONS; b++) {
                 if (b == PAD_LB || (set && (b == PAD_LT || b == PAD_RT))) continue;
                 rows.push_back(choice(((set ? shoulder + " + " : "") + pad_label(b, labels)).c_str(), "", o, p.actions[set][b], [&p, set, b](int i) { p.actions[set][b] = i; }));

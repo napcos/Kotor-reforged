@@ -138,12 +138,21 @@ std::string prompts_folder() {
 void prompts_hud(u32 m, const Extent &target) {
     const PadShown now = pad_shown();
     placed.clear();
+    // The name of an action goes above the buttons. This is where the game wants its lower end, set when it makes the panel
+    static i32 name_end, name_given;
+    i32 &end = *at<i32>(m + 0xa454);
+    if (end != name_given) name_end = end;
+    end = name_given = name_end - (now.on ? BUTTON + 2 : 0);
     if (!now.on) return;
     auto extent = [&](u32 control) { return *at<Extent>(m + control + 4); };
     auto above = [&](const Extent &e, const std::string &p) { put(p, e.left + (e.width - width(p)) / 2, e.top - BUTTON - 2); };
     auto filled = [&](u32 slot) { return shown(m + slot) && *at<u8>(m + slot + 0x1c4 + 0x80 + 0x40); };
     static const int own[] = {232, 234, 238, 236}, others[] = {226, 228, 230};
     for (u32 i = 0; i < 4; i++) if (filled(0x772c + 0x71c * i)) above(extent(0x772c + 0x71c * i), prompt_for(now, own[i]));
+    // With the shoulder button, that looks for help, also how to change what is in the slots. In the place of the name
+    if (now.second && !pad_choosing() && (std::any_of(own, own + 4, pad_can_choose) || std::any_of(others, others + 3, pad_can_choose))) {
+        const Extent e = extent(0x772c); put("rfp_hold", e.left, e.top - 2 * BUTTON - 6);
+    }
     if (target.width) {
         auto placed_at = [&](u32 control) { Extent e = extent(0xbc + control); e.left += target.left; e.top += target.top; return e; };
         for (u32 i = 0; i < 3; i++) if (filled(0xbc + 0x54 + 0x71c * i)) {
