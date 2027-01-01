@@ -23,5 +23,57 @@ static void get_speed(Guest &g) {
     g.eip = back; g.esp += 4;
     __asm__ volatile("flds %0" : : "m"(v));
 }
-static const Replacement list[] = { {0x679750, "GetSpeed", get_speed} };
+
+// "OK" in a message that never ends. The button sends "accept" to its panel; the panel does what it has to, then passes the key on to its
+// active control. When that is the same button they go on for ever, until the stack is full. With the mouse the original seldom makes such
+// a button active, but the arrows and the controller do (navigate.cpp), and it stays active also the next time the panel opens.
+constexpr u32 EVENT_ACCEPT = 0x27, PANEL_ACTIVE = 0x1c, HANDLE_EVENT = 0x3c;
+static struct { u32 panel, button; } accepting;     // a button that now sends the key to its panel
+static u32 passing;                                 // a panel that now passes the key on
+static void send_event(u32 to, u32 event, u32 on) { call_method(at<u32>(*at<u32>(to))[HANDLE_EVENT / 4], to, event, on); }
+
+// void Accept(button), of all the panels
+static void panel_accept(Guest &g) {
+    const u32 panel = g.ecx, back = at<u32>(g.esp)[0], button = at<u32>(g.esp)[1], sp = g.esp;
+    if (passing != panel) {                         // else the panel has just done it
+        const auto before = accepting;
+        accepting = {panel, button};
+        send_event(panel, EVENT_ACCEPT, 1);
+        accepting = before;
+    }
+    g.eip = back; g.esp = sp + 8;
+}
+// void HandleEvent(event, on), what all the panels do in the end
+static void panel_event(Guest &g) {
+    const u32 panel = g.ecx, *a = at<u32>(g.esp), back = a[0], event = a[1], on = a[2], sp = g.esp, active = *at<u32>(panel + PANEL_ACTIVE);
+    const bool accept = event == EVENT_ACCEPT && on;
+    if (active && !(accept && accepting.panel == panel && accepting.button == active)) {
+        const u32 before = passing;
+        if (accept) passing = panel;
+        send_event(active, event, on);
+        passing = before;
+    }
+    g.eip = back; g.esp = sp + 12;
+}
+
+// The box of a name takes the keyboard, and the menus remember which one it is. A panel that closes takes it back only if the box is its
+// active control. When it was left for "OK" with the arrows or the controller, the box of a panel that no longer exists went on being
+// remembered, and the next panel crashed: take it back whatever is active.
+constexpr u32 MANAGER = 0x7a39f4, POINTED = 0x08, TYPING = 0x18, PANEL_CONTROLS = 0x20, GET_ACTIVE = 0x44, SET_POINTED = 0x0c, SET_FOCUS = 0x7c;
+static u32 method(u32 object, u32 which) { return at<u32>(*at<u32>(object))[which / 4]; }
+static bool has_control(u32 panel, u32 control) {
+    const u32 *list = at<u32>(at<u32>(panel + PANEL_CONTROLS)[0]), count = at<u32>(panel + PANEL_CONTROLS)[1];
+    return std::find(list, list + count, control) != list + count;
+}
+// void Closed(), of all the panels
+static void panel_closed(Guest &g) {
+    const u32 panel = g.ecx, back = *at<u32>(g.esp), sp = g.esp, manager = *at<u32>(MANAGER);
+    call_method(guest_function(0x40c150), manager);
+    if (const u32 box = *at<u32>(manager + TYPING); box && (has_control(panel, box) || u32(call_method(method(panel, GET_ACTIVE), panel)) == box)) call_method(method(box, SET_FOCUS), box, 0u);
+    u32 &pointed = *at<u32>(*at<u32>(panel + 0x18) + POINTED);
+    if (const u32 control = pointed; control && has_control(panel, control)) { pointed = 0; call_method(method(control, SET_POINTED), control, 0u); }
+    g.eip = back; g.esp = sp + 4;
+}
+static const Replacement list[] = { {0x679750, "GetSpeed", get_speed}, {0x40b640, "panel_accept", panel_accept}, {0x409e60, "panel_event", panel_event},
+    {0x40c170, "panel_closed", panel_closed} };
 static Replacements replacements(list, std::size(list));

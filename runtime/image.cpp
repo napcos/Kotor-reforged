@@ -122,18 +122,23 @@ u32 guest_function(u32 original) {
     stop("no function %x", original);
 }
 
+static bool returns_here(u32 v) {       // a return address follows the jump of a call
+    if (v <= text_start + 7 || v >= text_start + text_size) return false;
+    const u8 *c = at<u8>(v);
+    return c[-5] == 0xe9 || c[-2] == 0xeb || c[-2] == 0xff || c[-3] == 0xff || c[-4] == 0xff || c[-6] == 0xff || c[-7] == 0xff;
+}
 static void backtrace(u32 esp) {
     if (!guest) return;
+    esp = std::max(esp, guest->stack_low);      // below it, when the stack is full, there is no memory
+    auto show = [](u32 a) { fprintf(stderr, "  %08x: %s\n", a, where(*at<u32>(a)).c_str()); };
     int shown = 0;
-    for (u32 a = esp; a < guest->stack_high && a < esp + 0x4000 && shown < 24; a += 4) {
-        u32 v = *at<u32>(a);
-        if (v <= text_start || v >= text_start + text_size) continue;
-        // a return address follows the jump of a call
-        const u8 *c = at<u8>(v);
-        if (c[-5] == 0xe9 || c[-2] == 0xeb || c[-2] == 0xff || c[-3] == 0xff || c[-4] == 0xff || c[-6] == 0xff || c[-7] == 0xff) {
-            fprintf(stderr, "  %08x: %s\n", a, where(v).c_str()); shown++;
-        }
-    }
+    u32 a = esp;
+    for (; a < guest->stack_high && a < esp + 0x4000 && shown < 48; a += 4) if (returns_here(*at<u32>(a))) { show(a); shown++; }
+    // Of a long stack also where it began
+    std::vector<u32> first;
+    for (u32 b = guest->stack_high - 4; b > a && first.size() < 24; b -= 4) if (returns_here(*at<u32>(b))) first.push_back(b);
+    if (first.size() == 24) fprintf(stderr, "  ...\n");
+    for (size_t i = first.size(); i--;) show(first[i]);
 }
 
 void stop(const char *format, ...) {
@@ -344,6 +349,8 @@ void unwind(u32 target, u32 record, u32 value) {
 static thread_local struct { u32 code, count, info[2]; } fault;
 extern "C" void guest_fault(Guest *g, u32) {
     if (!getenv("KOTOR_NOTRACE")) { fprintf(stderr, "kotor: fault %x at %s, address %x\n", fault.code, where(g->eip).c_str(), fault.info[1]); backtrace(g->esp); }
+    // The handlers of the program need the stack too: with a full one the program would end without a word
+    if (fault.code == 0xc0000005 && g->esp < g->stack_low + 0x1000) stop("the stack of the game is full, at %s", where(g->eip).c_str());
     raise(fault.code, 0, fault.count, fault.info);
 }
 static u32 fault_stub;
