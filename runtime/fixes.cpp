@@ -74,6 +74,17 @@ static void panel_closed(Guest &g) {
     if (const u32 control = pointed; control && has_control(panel, control)) { pointed = 0; call_method(method(control, SET_POINTED), control, 0u); }
     g.eip = back; g.esp = sp + 4;
 }
+
+// When the player goes to another program and comes back, the original gives back the screen mode, and on return makes window and graphics
+// again: a black screen, a wait, and one more change of window that can leave the game behind. Here the screen mode never changes, so
+// do what the original does in a window: only the sound and the clock stop.
+// bool IsFullScreen(); the procedure of the window asks only when the front is lost or won
+static void is_full_screen(Guest &g) {
+    static const u32 procedure = guest_function(0x402800), after = guest_function(0x4036f0);
+    const u32 back = *at<u32>(g.esp);
+    g.eax = back > procedure && back < after ? 0 : *at<u32>(g.ecx + 0xac);
+    g.eip = back; g.esp += 4;
+}
 static const Replacement list[] = { {0x679750, "GetSpeed", get_speed}, {0x40b640, "panel_accept", panel_accept}, {0x409e60, "panel_event", panel_event},
-    {0x40c170, "panel_closed", panel_closed} };
+    {0x40c170, "panel_closed", panel_closed}, {0x44d6d0, "IsFullScreen", is_full_screen} };
 static Replacements replacements(list, std::size(list));
