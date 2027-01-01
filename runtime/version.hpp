@@ -1,2 +1,2 @@
 #pragma once
-constexpr const char *VERSION = "0.5.2";
+constexpr const char *VERSION = "0.5.3";
