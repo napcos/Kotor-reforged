@@ -16,7 +16,7 @@
 #include "../third_party/stb/stb_truetype.h"
 #pragma GCC diagnostic pop
 
-extern "C" { extern const u8 font_title[]; }
+extern "C" { extern const u8 font_title[], font_cyrillic[]; }
 
 HudSizes hud_sizes{300, 30, 246, 34, 124, 38, 66, 98, 86, 66, 58, 184, 84, 480, 40};
 
@@ -66,22 +66,19 @@ const Icon menu_icons[8] = {equipment, inventory, character, abilities, messages
 
 // ---- Letters. The game takes them from a picture with the places of all 256; how large they are does not depend on its pixels
 void draw_font(const std::string &folder, const char *name, float height, int line, float scale) {
-    const u8 *const file = font_title;
-    // In the code page of the language: here the one of western Europe
-    static const u16 special[32] = {0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17d, 0, 0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0, 0x17e, 0x178};
+    const bool cyrillic = game_cyrillic();                  // the usual font has no such letters: another one for the whole text, so its letters go together
     stbtt_fontinfo font;
-    if (!stbtt_InitFont(&font, file, 0)) return;
+    if (!stbtt_InitFont(&font, cyrillic ? font_cyrillic : font_title, 0)) return;
     const float cell = float(line), s = scale;               // of the game
     const int side = int(std::ceil(cell * s)) + 2;
     int size = 2048;            // larger than the letters of the game, which the renderer enlarges by itself
     while (size < 16 * side) size *= 2;
-    const float k = stbtt_ScaleForMappingEmToPixels(&font, height * s);
-    int up, down, gap; stbtt_GetFontVMetrics(&font, &up, &down, &gap);
+    const float k = stbtt_ScaleForMappingEmToPixels(&font, height * s * (cyrillic ? CYRILLIC_SIZE : 1));
     const float rise = std::min(0.98f, cell / height - 0.27f) * height, base = std::round(rise * s);
     Picture sheet(float(size), float(size), 1);
     std::string low, high;
     for (int c = 0; c < 256; c++) {
-        const int code = c >= 128 && c < 160 ? special[c - 128] : c;
+        const int code = int(game_letter(u8(c)));
         int advance = 0, bearing = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         const int x = c % 16 * side, y = c / 16 * side;
         if (code >= 32) {

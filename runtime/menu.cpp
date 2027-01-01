@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <strings.h>
+#include <vector>
 
 namespace {
 // Places in the original
@@ -35,6 +36,39 @@ bool game_italian() {
         return good && h[2] == 3;
     }();
     return italian;
+}
+// The translations into Russian say that they are in English, as the original, so the texts themselves tell: in Cyrillic
+// nearly every letter is in the upper half of the code page, in western Europe only the few with an accent
+bool game_cyrillic() {
+    static const bool cyrillic = [] {
+        FILE *f = fopen(host_path(".\\dialog.tlk").c_str(), "rb");
+        u32 h[5] = {};
+        size_t upper = 0, latin = 0;
+        if (f && fread(h, 4, 5, f) == 5 && !fseek(f, long(h[4]), SEEK_SET)) {
+            std::vector<u8> part(1 << 16);
+            while (const size_t n = fread(part.data(), 1, part.size(), f))
+                for (size_t i = 0; i < n; i++) { const u8 c = part[i]; if (c >= 0xc0) upper++; else if ((c | 32) >= 'a' && (c | 32) <= 'z') latin++; }
+        }
+        if (f) fclose(f);
+        const bool is = upper * 3 > latin;              // a translation can be unfinished
+        if (is) note("the texts of the game are in Cyrillic letters");
+        return is;
+    }();
+    return cyrillic;
+}
+u32 game_letter(u8 c) {
+    static const u16 west[32] = {0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17d, 0, 0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0, 0x17e, 0x178};
+    static const u16 east[64] = {
+        0x402, 0x403, 0x201a, 0x453, 0x201e, 0x2026, 0x2020, 0x2021, 0x20ac, 0x2030, 0x409, 0x2039, 0x40a, 0x40c, 0x40b, 0x40f, 0x452, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0, 0x2122, 0x459, 0x203a, 0x45a, 0x45c, 0x45b, 0x45f,
+        0xa0, 0x40e, 0x45e, 0x408, 0xa4, 0x490, 0xa6, 0xa7, 0x401, 0xa9, 0x404, 0xab, 0xac, 0xad, 0xae, 0x407, 0xb0, 0xb1, 0x406, 0x456, 0x491, 0xb5, 0xb6, 0xb7, 0x451, 0x2116, 0x454, 0xbb, 0x458, 0x405, 0x455, 0x457};
+    if (c < 0x80) return c;
+    if (game_cyrillic()) return c >= 0xc0 ? 0x410u + (c - 0xc0u) : east[c - 0x80];
+    return c < 0xa0 ? west[c - 0x80] : c;
+}
+u8 game_byte(u32 letter) {
+    if (letter < 0x80) return u8(letter);
+    for (int c = 0x80; c < 256; c++) if (game_letter(u8(c)) == letter) return u8(c);
+    return 0;
 }
 namespace {
 const char *say(const char *it, const char *en) { return game_italian() ? it : en; }

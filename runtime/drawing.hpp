@@ -79,5 +79,6 @@ extern const Icon menu_icons[8];             // equipment, inventory, character,
 inline void draw_icon(Picture &i, Icon icon, Color k, float x, float y, float size) { i.shape(k, [&](Point p) { return icon({(p.x - x) * 24 / size, (p.y - y) * 24 / size}) * size / 24; }); }
 inline Color faint(Color c, float a) { c.a = a; return c; }
 
+constexpr float CYRILLIC_SIZE = 0.93f;         // of the font with the Cyrillic letters, to have capitals as high as in the usual one
 // Letters for the game, under this name and with lines this high
 void draw_font(const std::string &folder, const char *name, float height, int line, float scale);

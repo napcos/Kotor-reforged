@@ -29,7 +29,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "../third_party/stb/stb_image.h"
 #pragma GCC diagnostic pop
-extern "C" { extern const u8 logo_png[], logo_png_end[], icon_png[], icon_png_end[], font_text[], font_text_end[], font_title[], font_title_end[]; }
+extern "C" { extern const u8 logo_png[], logo_png_end[], icon_png[], icon_png_end[], font_text[], font_text_end[], font_title[], font_title_end[], font_cyrillic[]; }
 namespace fs = std::filesystem;
 
 namespace {
@@ -69,6 +69,7 @@ void arrow(float x, float y, float size, int way, SDL_Color c) {        // way: 
 // ---- Text
 struct Glyph { SDL_Texture *texture; int w, h, left, top; float advance; };
 struct Font { stbtt_fontinfo info; std::map<std::pair<int, int>, Glyph> made; } fonts[2];
+stbtt_fontinfo cyrillic;               // for the letters that the others do not have, as in the name of a folder
 int next_letter(const char *&s) {       // UTF-8
     const u8 *p = reinterpret_cast<const u8 *>(s);
     int c = *p, more = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
@@ -81,11 +82,14 @@ const Glyph &glyph(Font &f, int size, int c) {
     auto [i, fresh] = f.made.try_emplace({size, c});
     Glyph &g = i->second;
     if (!fresh) return g;
-    const float s = stbtt_ScaleForPixelHeight(&f.info, float(size));
+    const bool other = !stbtt_FindGlyphIndex(&f.info, c) && stbtt_FindGlyphIndex(&cyrillic, c);
+    const stbtt_fontinfo *const from = other ? &cyrillic : &f.info;
+    float s = stbtt_ScaleForPixelHeight(&f.info, float(size));
+    if (other) s *= 0.93f * stbtt_ScaleForMappingEmToPixels(&cyrillic, 1) / stbtt_ScaleForMappingEmToPixels(&f.info, 1);     // capitals as high
     int advance, bearing;
-    stbtt_GetCodepointHMetrics(&f.info, c, &advance, &bearing);
+    stbtt_GetCodepointHMetrics(from, c, &advance, &bearing);
     g = {nullptr, 0, 0, 0, 0, float(advance) * s};
-    if (u8 *bits = stbtt_GetCodepointBitmap(&f.info, s, s, c, &g.w, &g.h, &g.left, &g.top)) {
+    if (u8 *bits = stbtt_GetCodepointBitmap(from, s, s, c, &g.w, &g.h, &g.left, &g.top)) {
         std::vector<u32> all(size_t(g.w * g.h));
         for (size_t k = 0; k < all.size(); k++) all[k] = 0xffffff | u32(bits[k]) << 24;
         g.texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, g.w, g.h);
@@ -1007,7 +1011,7 @@ void launcher(std::string first, bool mods) {
     pad_start();
     folder = first;
     if (mods) page = MODS;
-    stbtt_InitFont(&fonts[0].info, font_text, 0); stbtt_InitFont(&fonts[1].info, font_title, 0);
+    stbtt_InitFont(&fonts[0].info, font_text, 0); stbtt_InitFont(&fonts[1].info, font_title, 0); stbtt_InitFont(&cyrillic, font_cyrillic, 0);
     picture_load(logo, logo_png, size_t(logo_png_end - logo_png));
     for (const std::string &place : reforged_places()) if (back.bits.empty())
         if (FILE *f = fopen((place + "/splash.jpg").c_str(), "rb")) {

@@ -1,6 +1,7 @@
 // user32, gdi32 and imm32 for a program with one or two windows, and DirectInput, on SDL 2.
 #include "curtain.hpp"
 #include "display.hpp"
+#include "menu.hpp"
 #include "pad.hpp"
 #include "window.hpp"
 #include <SDL.h>
@@ -210,7 +211,7 @@ void input_poll() {
         case SDL_TEXTINPUT:
             for (const u8 *c = reinterpret_cast<u8 *>(e.text.text); *c; c++) {
                 if (*c < 0x80) post(main_window, 0x102, *c, 1);
-                else if ((*c & 0xfe) == 0xc2 && c[1]) { post(main_window, 0x102, u32(*c & 3) << 6 | (c[1] & 0x3f), 1); c++; }
+                else if ((*c & 0xe0) == 0xc0 && c[1]) { if (const u8 letter = game_byte(u32(*c & 0x1f) << 6 | (c[1] & 0x3f))) post(main_window, 0x102, letter, 1); c++; }
             }
             break;
         case SDL_MOUSEMOTION:

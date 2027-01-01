@@ -32,6 +32,7 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 - [Ray tracing](#ray-tracing), on graphics cards that have it: shadows, reflections and indirect light.
 - [A new interface](#the-new-interface): during play, menus, conversations, notices, portraits, and a main menu with a live scene. The original one can be chosen instead.
 - Interface during play with a size of your choice, and sharp text at high resolutions.
+- Cyrillic letters in the new interface, for the translations into Russian and the languages with the same letters: found by itself from the texts of the game (`dialog.tlk`, Windows-1251). The name of the character and of saved games can be typed in Russian too.
 - A new logo in the main menu and, if you add one, a sharp wide picture at the start.
 - The [launcher](#the-launcher) above, and support for [RecompLauncher](#recomplauncher).
 - Controllers: PlayStation, Xbox and all the others that SDL knows. Sticks drive the analog movement and camera that the PC game kept from the Xbox, and every button can be changed.

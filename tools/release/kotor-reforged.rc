@@ -1,1 +1,4 @@
 1 ICON "kotor-reforged.ico"
+
+// Names of folders in any language: the program has them in UTF-8, as on Linux
+1 24 "kotor-reforged.manifest"

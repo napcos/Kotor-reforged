@@ -79,7 +79,7 @@ rm -rf "$lib"/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3,pydoc_data,conf
 find "$python" -name __pycache__ -prune -exec rm -rf {} +
 cp "$root/reforged/logo_sw_02.tpc" "$out/reforged/"
 cp "$root/LICENSE" "$out/licenses/"; cp "$root/THIRD_PARTY.md" "$out/licenses/"
-for t in rajdhani/OFL.txt srw/README.md; do mkdir -p "$out/licenses/third_party/${t%/*}"; cp "$root/third_party/$t" "$out/licenses/third_party/$t"; done
+for t in rajdhani/OFL.txt fira/OFL.txt srw/README.md; do mkdir -p "$out/licenses/third_party/${t%/*}"; cp "$root/third_party/$t" "$out/licenses/third_party/$t"; done
 cp "$work/nasm/LICENSE" "$out/licenses/third_party/nasm.txt"
 cp "$build/libarchive-$1"/*.txt "$out/licenses/third_party/"
 if [ "$1" = linux ]; then $strip -o "$out/kotor-reforged" "$work/program/kotor-reforged"; else cp "$work/program/kotor-reforged.exe" "$out/"; fi      # the other one is already stripped
