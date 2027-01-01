@@ -57,6 +57,7 @@ The game is playable. Tested with the GOG 1.03 executable:
 - **Ray tracing**: on a real graphics card (a laptop with Linux) it runs at 50 to 60 frames a second at 1920x1080. Tested in about ten areas with software Vulkan, at all its levels and with antialiasing.
 - **Shadows and ambient occlusion**: tested with software Vulkan only, on the Endar Spire, Taris, Dantooine and Manaan, at all their levels, with antialiasing and next to ray tracing. How fast they are on a real graphics card is not known yet.
 - **New interface**: tested on Linux with software Vulkan, at 16:9, 21:9 and 4:3 and with a pretended controller; on Windows only in Wine, up to the main menu. At 4:3 the options cover a part of Malak. Not seen yet: a party of three, and a character with Force powers.
+- **Cyrillic letters**: tested in the main menu, options, character creation, conversations, inventory, character, abilities and saved games, with the texts of our copy written in Cyrillic letters. Not tried with a real Russian translation yet, nor with one that has fonts of its own in `override`.
 - **Antialiasing**: seen at 4x. 2x follows the same path, but the software Vulkan used for the tests does not have it.
 
 ## Running
