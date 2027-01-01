@@ -55,5 +55,25 @@ static void panel_event(Guest &g) {
     }
     g.eip = back; g.esp = sp + 12;
 }
-static const Replacement list[] = { {0x679750, "GetSpeed", get_speed}, {0x40b640, "panel_accept", panel_accept}, {0x409e60, "panel_event", panel_event} };
+
+// The box of a name takes the keyboard, and the menus remember which one it is. A panel that closes takes it back only if the box is its
+// active control. When it was left for "OK" with the arrows or the controller, the box of a panel that no longer exists went on being
+// remembered, and the next panel crashed: take it back whatever is active.
+constexpr u32 MANAGER = 0x7a39f4, POINTED = 0x08, TYPING = 0x18, PANEL_CONTROLS = 0x20, GET_ACTIVE = 0x44, SET_POINTED = 0x0c, SET_FOCUS = 0x7c;
+static u32 method(u32 object, u32 which) { return at<u32>(*at<u32>(object))[which / 4]; }
+static bool has_control(u32 panel, u32 control) {
+    const u32 *list = at<u32>(at<u32>(panel + PANEL_CONTROLS)[0]), count = at<u32>(panel + PANEL_CONTROLS)[1];
+    return std::find(list, list + count, control) != list + count;
+}
+// void Closed(), of all the panels
+static void panel_closed(Guest &g) {
+    const u32 panel = g.ecx, back = *at<u32>(g.esp), sp = g.esp, manager = *at<u32>(MANAGER);
+    call_method(guest_function(0x40c150), manager);
+    if (const u32 box = *at<u32>(manager + TYPING); box && (has_control(panel, box) || u32(call_method(method(panel, GET_ACTIVE), panel)) == box)) call_method(method(box, SET_FOCUS), box, 0u);
+    u32 &pointed = *at<u32>(*at<u32>(panel + 0x18) + POINTED);
+    if (const u32 control = pointed; control && has_control(panel, control)) { pointed = 0; call_method(method(control, SET_POINTED), control, 0u); }
+    g.eip = back; g.esp = sp + 4;
+}
+static const Replacement list[] = { {0x679750, "GetSpeed", get_speed}, {0x40b640, "panel_accept", panel_accept}, {0x409e60, "panel_event", panel_event},
+    {0x40c170, "panel_closed", panel_closed} };
 static Replacements replacements(list, std::size(list));
