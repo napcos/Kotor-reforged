@@ -71,6 +71,7 @@ int main(int argc, char **argv) {
     note("game in %s", folder.c_str());
     const std::string image = find_image();
     if (image.empty()) stop("%s", say("manca kotor.img: avvia il programma senza indicare la cartella e premi Gioca", "no kotor.img: start the program without a folder and press Play"));
+    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");    // movies: no OpenGL, whose contexts belong to one thread, when the window is of another
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");      // Ctrl+C ends the program
     memory_start();
     u32 entry;

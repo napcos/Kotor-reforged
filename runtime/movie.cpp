@@ -6,6 +6,7 @@
 #include "window.hpp"
 #include <SDL.h>
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <vector>
@@ -88,6 +89,7 @@ struct Movie {
         return false;
     }
     void begin() { if (!start) { start = SDL_GetPerformanceCounter(); if (feed) feed_play(feed, true); } }
+    bool by_game = false;
     void pause(bool on) {
         if (on == (paused != 0) || !start) return;
         if (on) paused = SDL_GetPerformanceCounter();
@@ -152,6 +154,7 @@ bool splash_draw(SDL_Surface *to) {
 }
 }
 
+static std::atomic<bool> held;
 static u32 bink_open(const char *name, u32) {
     auto m = std::make_unique<Movie>();
     if (!m->open(host_path(name).c_str())) { note("no movie %s", name); return 0; }
@@ -167,15 +170,18 @@ static u32 bink_open(const char *name, u32) {
     splash_open(h, name);
     return h;
 }
-static void bink_close(u32 h) { if (h == splash_movie) splash_close(); if (movies.erase(h)) guest_free(h); }
+static void bink_close(u32 h) { if (h == splash_movie) splash_close(); if (movies.erase(h)) guest_free(h); if (movies.empty()) held = false; }
+
 static Movie *movie(u32 h) { auto i = movies.find(h); return i == movies.end() ? nullptr : i->second.get(); }
-static u32 bink_pause(u32 h, u32 on) { if (Movie *m = movie(h)) m->pause(on != 0); return on; }
+void movies_hold(bool on) { held = on; for (auto &[h, m] : movies) m->pause(on || m->by_game); }      // from the thread of the movie, which reads the events
+static u32 bink_pause(u32 h, u32 on) { if (Movie *m = movie(h)) { m->by_game = on != 0; m->pause(on || held); } return on; }
 static u32 bink_do_frame(u32 h) {
-    if (Movie *m = movie(h)) { if (!m->next()) note("a frame of the movie is missing"); m->begin(); }
+    if (Movie *m = movie(h)) { if (!m->next()) note("a frame of the movie is missing"); m->begin(); if (held) m->pause(true); }
     return 0;
 }
 static void bink_next_frame(u32 h) { if (movie(h)) { Bink &b = *at<Bink>(h); b.last_frame = b.frame; if (b.frame < b.frames) b.frame++; } }
-static u32 bink_wait(u32 h) { Movie *m = movie(h); return m && (m->paused || m->time() < (at<Bink>(h)->frame - 1) * m->seconds); }
+static u32 bink_wait(u32 h) { if (held) input_poll();      // the game only sleeps and asks again
+    Movie *m = movie(h); return m && (m->paused || m->time() < (at<Bink>(h)->frame - 1) * m->seconds); }
 static void bink_set_volume(u32 h, u32, i32 volume) { if (Movie *m = movie(h)) if (m->feed) feed_volume(m->feed, float(std::clamp(volume, 0, 65536)) / 32768); }
 static void bink_get_summary(u32, u32) {}               // the game does not read it
 static u32 bink_get_rects(u32 h, u32) { Bink &b = *at<Bink>(h); b.rects[0] = {0, 0, i32(b.width), i32(b.height)}; return 1; }
@@ -237,4 +243,7 @@ static const Import list[] = {
     {"_BinkBufferCheckWinPos@12", stdcall<bink_buffer_check_position>}, {"_BinkBufferBlit@12", stdcall<bink_buffer_blit>},
 };
 static Table table(list, std::size(list));
+#else
+#include "window.hpp"
+void movies_hold(bool) {}
 #endif

@@ -14,6 +14,7 @@ u32 window_samples(SDL_Window *w);              // for each pixel: 1, or more fo
 // Movies have their own window and thread. On X11 all threads share one queue of events, and SDL waits there
 // for what it did to a window: held during such calls, so that no other thread takes the event.
 // On Windows each thread has its own messages, and a lock could stop one that must answer another.
+void movies_hold(bool on);                      // movie.cpp: stops the movies where they are, or goes on
 struct VideoTurn { VideoTurn(); ~VideoTurn(); };
 // How the picture of the game, which has a size of its own, is placed in the window: as large as fits, in the middle
 struct Fit { int x, y, width, height, game_width, game_height; double scale; };

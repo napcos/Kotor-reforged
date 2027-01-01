@@ -163,6 +163,7 @@ void input_wheel(int steps) {
     post(main_window, 0x20a, u32(steps * 120) << 16 | mouse_buttons(), xy(mouse_x, mouse_y));
 }
 
+static bool is_movie(const Window &w) { return w.title == "SW Movie Player Window"; }
 void input_poll() {
     VideoTurn turn;
     std::lock_guard<std::recursive_mutex> g(lock);
@@ -177,6 +178,7 @@ void input_poll() {
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST && w->active && !focus_lost) focus_lost = SDL_GetTicks() | 1;
             if (e.window.event != SDL_WINDOWEVENT_FOCUS_GAINED) break;
             focus_lost = 0;
+            if (!w->active && is_movie(*w)) { w->active = true; note("in front again"); movies_hold(false); break; }
             if (!w->active) { w->active = true; note("in front again"); post(main_window, 0x1c, 1); post(main_window, 0x06, 1); post(main_window, 0x07); }
             break;
         }
@@ -209,14 +211,16 @@ void input_poll() {
     }
     { Window *w = find(main_window); curtain_poll(w && w->shown ? w->sdl : nullptr); }
     { Window *w = find(main_window); pad_poll(w && w->active); }
-    // The game stops a movie when another program comes to the front, not when it changes between its own windows
+    // Another program is in front, not another window of ours. The original then leaves a movie half way, still at the size of the movies, and
+    // starts it again on return; that ended in a wrong picture or a crash. Here a movie waits instead, and the game does not know.
     if (focus_lost && SDL_GetTicks() - focus_lost > 250) {
         focus_lost = 0;
         Window *w = find(main_window);
         if (w && w->active && !SDL_GetKeyboardFocus()) {
             w->active = false; note("another program is in front");
             for (int i = 0; i < 256; i++) if (key_state[i]) { key_state[i] = 0; record(false, u32(i), 0); }
-            post(main_window, 0x08); post(main_window, 0x06, 0); post(main_window, 0x1c, 0);
+            if (is_movie(*w)) movies_hold(true);
+            else { post(main_window, 0x08); post(main_window, 0x06, 0); post(main_window, 0x1c, 0); }
         }
     }
 }
