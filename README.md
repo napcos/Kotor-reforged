@@ -34,7 +34,9 @@ This is a fan project, not affiliated with the owners of the game. **You need yo
 - Interface during play with a size of your choice, and sharp text at high resolutions.
 - A new logo in the main menu and, if you add one, a sharp wide picture at the start.
 - The [launcher](#the-launcher) above, and support for [RecompLauncher](#recomplauncher).
-- Controllers: PlayStation, Xbox and all the others that SDL knows. Sticks drive the analog movement and camera that the PC game kept from the Xbox, menus and dialogues work without a mouse, and every button can be changed.
+- Controllers: PlayStation, Xbox and all the others that SDL knows. Sticks drive the analog movement and camera that the PC game kept from the Xbox, and every button can be changed.
+- Every menu can be used [with the controller alone](#with-a-controller), pazaak included: the PC game left many buttons out of reach without a mouse.
+- No desktop between movies and game, and no empty box in the scenes where nobody speaks.
 - The echo of rooms: the original has one of 23 echoes for each room, but only for EAX sound cards. Here it is computed by the program, on any computer.
 - Native Linux and 64-bit Windows programs that share the same converted code.
 - A known bug of the original is gone: above about 74 frames a second the player could stay stuck in or after a fight, because the keys did not stop the combat actions.
@@ -47,7 +49,7 @@ The game is playable. Tested with the GOG 1.03 executable:
 - **Play**: new game, character creation, dialogues, movement, inventory, combat, experience, loot, saving and loading. All 97 areas of the game were opened; the story was not played from start to end.
 - **Hardware**: 1920x1080 at 144 frames a second on a real graphics card, on Linux with Wine. The native Linux program was tested with software Vulkan only.
 - **Windows**: tested with Wine and with Proton (GE-Proton 10-25), not yet on a real Windows, where only the build of the program was checked (`.github/workflows/build.yml`); the conversion was run on Linux and in Wine, with the same result to the byte.
-- **Controllers**: tried with a pretended one only (`KOTOR_PAD`), not with real hardware. Steam Controller and Steam Deck: through Steam, which shows them as an Xbox controller.
+- **Controllers**: tried with a pretended one only (`KOTOR_PAD`) on our side: options, messages, conversations, character creation, equipment, party, shops, containers, workbench, saved games, pazaak and galaxy map. Not seen yet: the tree of Force powers and the minigames. Steam Controller and Steam Deck: through Steam, which shows them as an Xbox controller.
 - **Steam Deck**: the AppImage is made for systems like SteamOS, and launcher and game were tried at the 1280x800 of its screen, on a computer. Not yet on a real Steam Deck.
 - **RecompLauncher**: `recomplauncher.json` follows its schema, and its commands were run by hand; not yet from RecompLauncher itself.
 - **Versions of the game**: only GOG 1.03.
@@ -101,6 +103,14 @@ Under RecompLauncher, which updates by itself, this is off. A program compiled b
 | `--data FOLDER` | keeps `kotor.img`, the logs and our own notes in that folder. The variable `RECOMPLAUNCHER_DATA` does the same |
 | `--prepare` | with `--game`, makes `kotor.img` without a window and ends. It writes lines such as `progress 0.45 Converting swkotor.exe`. Codes: 0 done, 13 encrypted `swkotor.exe`, 14 not the one of GOG 1.03, 15 no game in the folder, 1 other errors |
 | `--program FILE` | with `--prepare`, a `swkotor.exe` that is not in the folder of the game |
+
+### With a controller
+
+In menus, the directional buttons or the left stick move from one button to the other, **A** confirms and **B** goes back (on PlayStation, cross and circle). The shoulder buttons change the page of the menu, and the right stick moves the pointer, for whoever prefers it.
+
+- **Values with an arrow at each side**, such as the difficulty: left and right change them.
+- **Pazaak**: choose a card of your hand and press A to play it.
+- **Name of the character**: *Random name* gives another one. A name of your own needs a keyboard, or the one of Steam. Games can be saved without a name.
 
 ### The new interface
 
@@ -256,7 +266,7 @@ cp build/kotor/kotor.img $SDL/bin/SDL2.dll build/windows/
 - `runtime/shade.cpp` makes shadows and ambient occlusion without rays. It draws the same pieces again from the camera, for how far they are and where they face, and each character from the side of its light; then the picture is multiplied by what is left of the light. A second map from the light, with the first wall or floor behind the character, keeps the shadow from going through them.
 - `runtime/menus.cpp` changes the panels of the game when it starts. `title.cpp` is the live scene of the main menu, `talk.cpp` the box of the conversations, `portraits.cpp` draws the portraits from the models of the characters, once, on the processor. All of it is made on the computer of the player, from the player's files.
 - `runtime/menu.cpp` adds our rows to the advanced graphics options of the game.
-- `runtime/launcher.cpp` is the launcher, `runtime/pad.cpp` the controllers, `runtime/reverb.hpp` the echo of rooms.
+- `runtime/launcher.cpp` is the launcher, `runtime/pad.cpp` the controllers, `runtime/navigate.cpp` how they move through the menus, `runtime/curtain.cpp` the black window around movies, `runtime/reverb.hpp` the echo of rooms.
 - `runtime/display.cpp` holds the changes for modern screens, `runtime/fixes.cpp` the fixes for bugs of the original game.
 - `tools/compare.py` (needs the Python module `unicorn`) runs every function, original and converted, with the same random values. About 16 differ in each run; many stop early with random values, so it does not cover all of the code.
 
