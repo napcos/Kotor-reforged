@@ -130,6 +130,25 @@ void input_key(int scancode, bool down, bool repeat, bool alt) {
     post(main_window, (alt ? 0x104 : 0x100) + !down, k->vk, info);
     if (down && (k->vk == 8 || k->vk == 9 || k->vk == 13 || k->vk == 27)) post(main_window, 0x102, k->vk, info);
 }
+// Puts the arrow of the system where the pointer of the game is. The events that come from this are not the player with the mouse
+struct Moved { int x, y; bool stick; };
+static std::vector<Moved> moved;
+static void arrow_move(bool stick) {
+    Window *w = find(main_window);
+    if (!w || !w->sdl) return;
+    int width, height;
+    SDL_GetWindowSize(w->sdl, &width, &height);
+    const Fit f = fit(w->sdl, width, height);
+    const Moved to{f.x + int(((mouse_x + 0.5f - f.game_width / 2.0f) * menu_zoom + f.game_width / 2.0f) * f.width / f.game_width),
+                   f.y + int(((mouse_y + 0.5f - f.game_height / 2.0f) * menu_zoom + f.game_height / 2.0f) * f.height / f.game_height), stick};
+    if (moved.size() > 15) moved.erase(moved.begin());
+    moved.push_back(to);
+    SDL_WarpMouseInWindow(w->sdl, to.x, to.y);
+}
+static void arrow_show() {              // with a controller it stays hidden, until the stick or the mouse moves it
+    const int show = cursor_count >= 0 && !pad_hides_arrow();
+    if (SDL_ShowCursor(SDL_QUERY) != show) SDL_ShowCursor(show);
+}
 // Menus choose what is under the pointer, whatever the arrows did: with a controller it waits at the bottom, out of sight
 static bool parked; static i32 parked_x, parked_y;
 void input_park() {
@@ -144,8 +163,9 @@ void input_motion(int x, int y, bool pointer) {
     std::lock_guard<std::recursive_mutex> g(lock);
     if (pointer && parked) { mouse_x = parked_x; mouse_y = parked_y; }
     parked = false;
-    if (pointer) if (Window *w = find(main_window)) {      // not from the mouse: its place on the screen stays where it is
+    if (pointer) if (Window *w = find(main_window)) {      // from a controller: the arrow goes there too
         mouse_x = std::clamp(mouse_x + x, 0, std::max(w->place.right - w->place.left - 1, 0)); mouse_y = std::clamp(mouse_y + y, 0, std::max(w->place.bottom - w->place.top - 1, 0));
+        arrow_move(true);
     }
     axis[0] += x; axis[1] += y;
     if (x) record(true, 0, u32(x));
@@ -194,10 +214,16 @@ void input_poll() {
             }
             break;
         case SDL_MOUSEMOTION:
+        {
+            const auto ours = std::find_if(moved.begin(), moved.end(), [&](const Moved &m) { return m.x == e.motion.x && m.y == e.motion.y; });
+            const bool by_game = ours != moved.end(), by_stick = by_game && ours->stick;
+            if (by_game) moved.erase(moved.begin(), ours + 1);
+            if (by_stick) break;
             mouse_at(e.motion.x, e.motion.y);
-            if (std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 6) pad_put_down();
+            if (!by_game && std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 6) pad_put_down();
             input_motion(e.motion.xrel, e.motion.yrel, false);
             break;
+        }
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
             pad_put_down();
             int b = e.button.button == SDL_BUTTON_LEFT ? 0 : e.button.button == SDL_BUTTON_RIGHT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : 3;
@@ -211,6 +237,7 @@ void input_poll() {
     }
     { Window *w = find(main_window); curtain_poll(w && w->shown ? w->sdl : nullptr); }
     { Window *w = find(main_window); pad_poll(w && w->active); }
+    arrow_show();
     // Another program is in front, not another window of ours. The original then leaves a movie half way, still at the size of the movies, and
     // starts it again on return; that ended in a wrong picture or a crash. Here a movie waits instead, and the game does not know.
     if (focus_lost && SDL_GetTicks() - focus_lost > 250) {
@@ -407,7 +434,7 @@ static u32 win_ChangeDisplaySettingsA(const u8 *m, u32) {
     return 0;
 }
 static u32 win_SystemParametersInfoA(u32 what, u32, u32 *p, u32) { if (what == 0x10 && p) *p = 0; return 1; }
-static u32 win_ShowCursor(u32 show) { VideoTurn turn; cursor_count += show ? 1 : -1; SDL_ShowCursor(cursor_count >= 0); return u32(cursor_count); }
+static u32 win_ShowCursor(u32 show) { VideoTurn turn; cursor_count += show ? 1 : -1; if (!show) pad_arrow_gone(); arrow_show(); return u32(cursor_count); }
 static u32 win_SetCursor(u32 c) { std::swap(c, cursor); return c; }
 static u32 win_LoadCursorA(u32, u32) { return 0x10003; }
 static u32 win_LoadIconA(u32, u32) { return 0x10005; }
@@ -415,14 +442,7 @@ static u32 win_DestroyCursor(u32) { return 1; }
 static u32 win_SetCursorPos(i32 x, i32 y) {
     VideoTurn turn;
     std::lock_guard<std::recursive_mutex> g(lock);
-    if (Window *w = find(main_window)) { 
-        mouse_x = x - w->place.left; mouse_y = y - w->place.top;
-        int width, height;
-        SDL_GetWindowSize(w->sdl, &width, &height);
-        Fit f = fit(w->sdl, width, height);
-        SDL_WarpMouseInWindow(w->sdl, f.x + int(((mouse_x + 0.5f - f.game_width / 2.0f) * menu_zoom + f.game_width / 2.0f) * f.width / f.game_width),
-            f.y + int(((mouse_y + 0.5f - f.game_height / 2.0f) * menu_zoom + f.game_height / 2.0f) * f.height / f.game_height));
-    }
+    if (Window *w = find(main_window)) { mouse_x = x - w->place.left; mouse_y = y - w->place.top; arrow_move(false); }
     return 1;
 }
 static u32 win_GetCursorInfo(u32 *i) {

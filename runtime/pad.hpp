@@ -30,6 +30,8 @@ std::string pad_name();         // "" without a controller
 PadLabels pad_type();           // what the controller connected now is
 void pad_poll(bool active);     // in the game: buttons become commands, keys and mouse; from input_poll
 void pad_put_down();            // the player used the keyboard or the mouse
+bool pad_hides_arrow();         // of the mouse: the controller is in use, and its stick does not move the arrow
+void pad_arrow_gone();          // the game took the arrow away: the next time it is hidden again
 // For the buttons shown on the screen (prompts.cpp): what the game does now, and whether the controller is what the player uses
 enum PadContext { IN_PLAY, IN_MINIGAME, IN_MENU, IN_DIALOG, IN_FREELOOK, IN_MOVIE, IN_NOTHING };
 struct PadShown { bool on = false, second = false; PadContext context = IN_NOTHING; PadLabels labels = PAD_XBOX; };

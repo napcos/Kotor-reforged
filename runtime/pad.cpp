@@ -200,6 +200,9 @@ static void release(int b) {
 static u32 menu_command;                // the last arrow or A, for the box of a name, where the game takes neither
 static bool in_use;                     // rather than the keyboard and the mouse
 void pad_put_down() { in_use = false; }
+static bool pointing;                   // with the right stick
+void pad_arrow_gone() { pointing = false; }
+bool pad_hides_arrow() { return settings.enabled && in_use && open_now && !pointing; }
 const PadSettings &pad_settings() {
     static bool started = false;
     if (!started) { settings.read(); started = true; }
@@ -258,12 +261,13 @@ void pad_poll(bool active) {
     }
     if (wanted != arrow) {
         if (arrow) input_key(arrow, false);
-        if (wanted) { input_park(); input_key(wanted, true); menu_command = wanted == SDL_SCANCODE_UP ? COMMAND_UP : wanted == SDL_SCANCODE_DOWN ? COMMAND_DOWN : wanted == SDL_SCANCODE_LEFT ? COMMAND_LEFT : COMMAND_RIGHT; }
+        if (wanted) { pointing = false; input_park(); input_key(wanted, true); menu_command = wanted == SDL_SCANCODE_UP ? COMMAND_UP : wanted == SDL_SCANCODE_DOWN ? COMMAND_DOWN : wanted == SDL_SCANCODE_LEFT ? COMMAND_LEFT : COMMAND_RIGHT; }
         arrow = wanted; again = time + 400;
     } else if (arrow && i32(time - again) >= 0) { input_key(arrow, false); input_key(arrow, true); again = time + 110; }
 
     // The pointer: in menus, and in the game while the left shoulder button is held. In free look the mouse turns the head
     static u32 last; static float rest[2];
+    if (playing && !second) pointing = false;
     const float seconds = std::min(time - last, 100u) / 1000.0f;
     last = time;
     if (context != IN_MINIGAME && (!playing || second || context == IN_FREELOOK)) {
@@ -273,7 +277,11 @@ void pad_poll(bool active) {
             if (context == IN_FREELOOK && (i ? settings.invert_y : settings.invert_x)) v = -v;
             rest[i] += v; move[i] = int(rest[i]); rest[i] -= float(move[i]);
         }
-        if (move[0] || move[1]) input_motion(move[0], move[1], !(context == IN_FREELOOK && !second));
+        if (move[0] || move[1]) {
+            const bool pointer = !(context == IN_FREELOOK && !second);
+            pointing = pointing || pointer;
+            input_motion(move[0], move[1], pointer);
+        }
     }
 }
 

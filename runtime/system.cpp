@@ -166,7 +166,10 @@ static u32 win_GetCurrentProcessId() { return 0x40; }
 static u32 win_SetPriorityClass(u32, u32) { return 1; }
 static void win_Sleep(u32 ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 [[noreturn]] static void leave(u32 code) { note("the program ended with %u", code); fflush(nullptr); _Exit(int(code)); }
-static void win_ExitProcess(u32 code) { leave(code); }
+// At its normal end the original answers with the last message of its window, such as 13 when the last key was Enter: other programs take it for an
+// error. Only then it calls CoUninitialize.
+static bool good_end;
+static void win_ExitProcess(u32 code) { leave(good_end ? 0 : code); }
 static u32 win_TerminateProcess(u32, u32 code) { leave(code); }
 
 static thread_local u32 tls[1088];
@@ -349,7 +352,7 @@ static u32 win_EnumSystemLocalesA(u32 f, u32) { u32 s = text("00000409"); call(f
 
 // ---- Other small libraries
 static u32 win_CoInitialize(u32) { return 0; }
-static void win_CoUninitialize() {}
+static void win_CoUninitialize() { good_end = true; }
 static u32 win_GetFileVersionInfoSizeA(const char *, u32 *h) { if (h) *h = 0; return fail(1812); }
 static u32 win_GetFileVersionInfoA(const char *, u32, u32, u32) { return fail(1812); }
 static u32 win_VerQueryValueA(u32, const char *, u32, u32) { return 0; }
