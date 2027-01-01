@@ -23,5 +23,37 @@ static void get_speed(Guest &g) {
     g.eip = back; g.esp += 4;
     __asm__ volatile("flds %0" : : "m"(v));
 }
-static const Replacement list[] = { {0x679750, "GetSpeed", get_speed} };
+
+// "OK" in a message that never ends. The button sends "accept" to its panel; the panel does what it has to, then passes the key on to its
+// active control. When that is the same button they go on for ever, until the stack is full. With the mouse the original seldom makes such
+// a button active, but the arrows and the controller do (navigate.cpp), and it stays active also the next time the panel opens.
+constexpr u32 EVENT_ACCEPT = 0x27, PANEL_ACTIVE = 0x1c, HANDLE_EVENT = 0x3c;
+static struct { u32 panel, button; } accepting;     // a button that now sends the key to its panel
+static u32 passing;                                 // a panel that now passes the key on
+static void send_event(u32 to, u32 event, u32 on) { call_method(at<u32>(*at<u32>(to))[HANDLE_EVENT / 4], to, event, on); }
+
+// void Accept(button), of all the panels
+static void panel_accept(Guest &g) {
+    const u32 panel = g.ecx, back = at<u32>(g.esp)[0], button = at<u32>(g.esp)[1], sp = g.esp;
+    if (passing != panel) {                         // else the panel has just done it
+        const auto before = accepting;
+        accepting = {panel, button};
+        send_event(panel, EVENT_ACCEPT, 1);
+        accepting = before;
+    }
+    g.eip = back; g.esp = sp + 8;
+}
+// void HandleEvent(event, on), what all the panels do in the end
+static void panel_event(Guest &g) {
+    const u32 panel = g.ecx, *a = at<u32>(g.esp), back = a[0], event = a[1], on = a[2], sp = g.esp, active = *at<u32>(panel + PANEL_ACTIVE);
+    const bool accept = event == EVENT_ACCEPT && on;
+    if (active && !(accept && accepting.panel == panel && accepting.button == active)) {
+        const u32 before = passing;
+        if (accept) passing = panel;
+        send_event(active, event, on);
+        passing = before;
+    }
+    g.eip = back; g.esp = sp + 12;
+}
+static const Replacement list[] = { {0x679750, "GetSpeed", get_speed}, {0x40b640, "panel_accept", panel_accept}, {0x409e60, "panel_event", panel_event} };
 static Replacements replacements(list, std::size(list));
